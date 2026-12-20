@@ -69,6 +69,15 @@ export type {
   WebExtractPageError,
   WebExtractPage,
   WebExtractResponse,
+  WebSearchV2Type,
+  WebSearchV2Category,
+  WebSearchV2Request,
+  WebSearchV2Result,
+  WebSearchV2Response,
+  WebContentsV2Request,
+  WebContentSource,
+  WebContentPage,
+  WebContentsV2Response,
   AgentCreatedBy,
   MainAgentResponse,
   CreateSubagentRequest,
@@ -129,7 +138,7 @@ export {
 } from "./api";
 
 // Export provider-neutral web API functions
-export { webSearch, webExtract } from "./api";
+export { webSearch, webExtract, webSearchV2, webContentsV2 } from "./api";
 
 // Export System One (typed decisions)
 export { systemOne, SystemOneError } from "./api";
