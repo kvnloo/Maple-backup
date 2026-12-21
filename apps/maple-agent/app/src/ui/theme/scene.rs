@@ -613,7 +613,7 @@ fn frame(
         })
     });
     if time.moving {
-        motion::schedule_loop_frame(window, cx);
+        motion::schedule_scene_frame(window, cx);
     } else if !paused && let Some(actor) = hit_area {
         // Observe boundary crossings without creating a hitbox or taking a
         // click, drag, scroll, or focus away from the host.

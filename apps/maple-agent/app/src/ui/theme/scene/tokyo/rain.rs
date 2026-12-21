@@ -1,7 +1,7 @@
 //! Rain at three depths. Distant streaks share a path. The slower drops on
 //! the window leave short glinting trails. On the road a few drops ripple
 //! through the reflections of signs and shop windows.
-use gpui::{App, PathBuilder, Window, point, px, rgb};
+use gpui::{App, FillOptions, FillRule, PathBuilder, PathStyle, Window, point, px, rgb};
 
 use super::{Frame, Rect, dot, motion, seed};
 
@@ -54,10 +54,23 @@ fn lanes(bounds: Rect, frame: Frame, plane: Plane, mut draw: impl FnMut(f32, f32
 
 fn streaks(bounds: Rect, frame: Frame, window: &mut Window, plane: Plane) {
     let near = !matches!(plane, Plane::Distant);
-    let mut path = PathBuilder::stroke(px(if near { 0.88 } else { 0.67 }));
+    // Each streak is a straight line with flat ends. Build the four corners
+    // directly to skip the general-purpose stroker for hundreds of tiny paths.
+    // Nonzero winding keeps crossing drops lit just like the original strokes.
+    let half_width = if near { 0.88 } else { 0.67 } * 0.5;
+    let mut path = PathBuilder::default().with_style(PathStyle::Fill(FillOptions {
+        fill_rule: FillRule::NonZero,
+    }));
     lanes(bounds, frame, plane, |x, y, drift, length| {
-        path.move_to(point(px(x), px(y)));
-        path.line_to(point(px(x + drift), px(y - length)));
+        let start = point(px(x), px(y));
+        let end = point(px(x + drift), px(y - length));
+        let normal =
+            point(px(length), px(drift)) * (half_width / (length * length + drift * drift).sqrt());
+        path.move_to(start - normal);
+        path.line_to(start + normal);
+        path.line_to(end + normal);
+        path.line_to(end - normal);
+        path.close();
     });
     if let Ok(path) = path.build() {
         window.paint_path(path, rgb(0x98dfff).opacity(if near { 0.27 } else { 0.22 }));

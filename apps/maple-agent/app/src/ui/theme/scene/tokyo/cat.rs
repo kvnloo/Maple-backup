@@ -14,7 +14,7 @@ use crate::ui::motion;
 const NEKO: &[u8] = include_bytes!("cat/neko.svg");
 const SIDE: f32 = 240.;
 
-/// Walk quickly through the middle, take a long look around at either end.
+/// Keep the wave and the music at the turns without parking the cat there.
 /// Match the gait to actual distance to keep the paws still in the gallery.
 pub(super) fn prowl(layout: Layout, actor: Rect, seconds: f32) -> (Point<Pixels>, Glide) {
     let stage = layout.bounds;
@@ -32,10 +32,12 @@ pub(super) fn prowl(layout: Layout, actor: Rect, seconds: f32) -> (Point<Pixels>
         .max(Pixels::ZERO);
     let phase = (seconds * 1.5 / motion::SCENE_DRIFT.as_secs_f32()).fract();
     let angle = phase * TAU;
-    let turn = angle + 0.42 * (angle * 2.).sin();
+    const EASE: f32 = 0.16;
+    let turn = angle + EASE * (angle * 2.).sin();
     let offset = -turn.sin();
     let stride = (reach / px(52.)).min(1.);
-    let velocity = -turn.cos() * (1. + 0.84 * (angle * 2.).cos()) / 1.84 * stride;
+    // Derivative of the same route, normalized to its peak speed.
+    let velocity = -turn.cos() * (1. + 2. * EASE * (angle * 2.).cos()) / (1. + 2. * EASE) * stride;
     (
         point(reach * offset, side * (-0.057 * offset * offset * stride)),
         Glide {
@@ -351,6 +353,25 @@ mod tests {
         assert!(leap.feet.iter().all(|p| p.y < 190.));
         assert_eq!(leap.eyes, Eyes::Happy);
         assert!(leap.paws.iter().all(|p| p.y < 135.));
+    }
+
+    #[test]
+    fn the_cat_turns_smoothly_without_parking_during_either_gesture() {
+        let layout = Layout {
+            bounds: super::super::super::rect(0., 0., 456., 216.),
+            content: None,
+        };
+        let actor = layout.area(super::super::super::Region::Stage);
+        let at = |seconds| prowl(layout, actor, seconds).1;
+        for (time, side) in [(4., -1.), (12., 1.)] {
+            let turn = at(time);
+            assert!((turn.offset - side).abs() < 0.001);
+            assert!(turn.velocity.abs() < 0.001);
+            let before = at(time - 0.6);
+            let after = at(time + 0.6);
+            assert!(before.velocity * side > 0. && after.velocity * side < 0.);
+            assert!(before.offset.abs() < 0.99 && after.offset.abs() < 0.99);
+        }
     }
 
     #[test]

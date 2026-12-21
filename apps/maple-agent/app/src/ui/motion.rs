@@ -6,6 +6,8 @@
 //! - Looping effects (spinners, pulsing dots) run through [`ticker`]: a
 //!   shared phase clock plus one coalesced repaint per view per interval,
 //!   at a rate the eye still reads as continuous (`LOOP_FPS`).
+//! - Visible theme scenes follow the display through [`schedule_scene_frame`].
+//!   The scene clock measures elapsed time independently of the redraw rate.
 //! - One-shot entrances ([`fade_in`], [`rise_in`], [`slide_in`]) wrap
 //!   gpui's oneshot `with_animation`: they request frames until they end,
 //!   then the window goes idle again. A new element id replays them.
@@ -33,6 +35,10 @@ use gpui::{
 /// Frames per second a looping effect asks for. Twelve to fifteen steps a
 /// second still read as motion at a fraction of the display rate.
 pub const LOOP_FPS: u32 = 15;
+
+/// Long lateral moves need smaller steps than a spinner. Keep a lid on
+/// foreground scene work even on a high refresh rate display.
+const SCENE_FPS: u32 = 60;
 
 /// One breath of a running task's grey dot in the sidebar: calm, so a
 /// sidebar of running tasks does not flicker.
@@ -432,7 +438,7 @@ pub fn loops_paused(window: &Window, cx: &App) -> bool {
 }
 
 /// One clock per theme surface. A turned-off or occluded scene doesn't own
-/// any tasks. The caller uses the same scheduler as other looping effects.
+/// any tasks.
 pub(crate) struct SceneClock {
     previous: Option<Instant>,
     elapsed: Duration,
@@ -534,6 +540,89 @@ impl SceneClock {
             engagement,
         }
     }
+}
+
+thread_local! {
+    /// All the surfaces in a view share one display callback. The same
+    /// view can appear in more than one window.
+    static SCENE_PENDING: RefCell<HashSet<(gpui::WindowId, EntityId)>> = RefCell::default();
+
+    /// The most recent display tick that requested a scene redraw. Views
+    /// in that window measure the interval from the tick, before layout.
+    static SCENE_TICK: std::cell::Cell<Option<(gpui::WindowId, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+struct SceneFrame {
+    key: (gpui::WindowId, EntityId),
+    earliest: Instant,
+}
+
+impl Drop for SceneFrame {
+    fn drop(&mut self) {
+        // A window can close with a callback still in its queue.
+        SCENE_PENDING.with(|pending| pending.borrow_mut().remove(&self.key));
+    }
+}
+
+impl SceneFrame {
+    fn request(self, window: &Window) {
+        window.on_next_frame(move |window, cx| {
+            if loops_paused(window, cx) || !window.is_visible() {
+                return;
+            }
+            let tick = now();
+            if tick < self.earliest {
+                self.request(window);
+            } else {
+                SCENE_TICK.set(Some((self.key.0, tick)));
+                cx.notify(self.key.1);
+            }
+        });
+    }
+}
+
+/// Wait for the display, without adding a timer interval to the time spent
+/// drawing. Only a new paint can request another redraw. Early callbacks
+/// on faster displays cost no layout or paint, and a stall never queues
+/// catch-up frames.
+pub(crate) fn schedule_scene_frame(window: &mut Window, cx: &mut App) {
+    if matches!(
+        cx.thermal_state(),
+        gpui::ThermalState::Serious | gpui::ThermalState::Critical
+    ) {
+        schedule_loop_frame(window, cx);
+        return;
+    }
+    let key = (window.window_handle().window_id(), window.current_view());
+    if !SCENE_PENDING.with(|pending| pending.borrow_mut().insert(key)) {
+        return;
+    }
+    let fps = if cx.power_mode() == gpui::PowerMode::LowPower {
+        SCENE_FPS / 2
+    } else {
+        SCENE_FPS
+    };
+    let interval = Duration::from_secs(1) / fps;
+    // Leave room for display-link jitter. At or below the target rate
+    // accept every refresh, even when the previous frame was expensive.
+    let paint = now();
+    let earliest = if window
+        .refresh_interval(cx)
+        .is_none_or(|period| period < interval - Duration::from_millis(1))
+    {
+        // A 120 Hz screen should still draw every other tick if layout
+        // took a few milliseconds. An unrelated paint starts a new period.
+        let start = SCENE_TICK
+            .get()
+            .filter(|(id, tick)| {
+                *id == key.0 && *tick <= paint && paint.duration_since(*tick) < interval
+            })
+            .map_or(paint, |(_, tick)| tick);
+        start + interval - Duration::from_millis(2)
+    } else {
+        paint
+    };
+    SceneFrame { key, earliest }.request(window);
 }
 
 /// Ask for one repaint of the view being rendered after a loop interval,
@@ -1570,7 +1659,7 @@ mod scene_tests {
     use super::*;
 
     #[gpui::test]
-    fn only_visible_motion_keeps_the_real_scene_timer_armed(cx: &mut gpui::TestAppContext) {
+    fn only_visible_motion_keeps_the_scene_running(cx: &mut gpui::TestAppContext) {
         use crate::ui::theme::{PaletteId, scene::Signal};
         use gpui::{Context, Render, div};
 
@@ -1617,10 +1706,11 @@ mod scene_tests {
         cx.update(|cx| cx.set_reduce_motion(false));
         let (host, cx) = cx.add_window_view(|_, _| Surface::Welcome);
         cx.simulate_resize(gpui::size(px(800.), px(500.)));
-        let pending = || FRAME_PENDING.with(|all| all.borrow().contains(&host.entity_id()));
+        let key = cx.update(|w, _| (w.window_handle().window_id(), host.entity_id()));
+        let pending = || SCENE_PENDING.with(|all| all.borrow().contains(&key));
         let drain = |cx: &mut gpui::VisualTestContext| {
             cx.run_until_parked();
-            cx.executor().advance_clock(Duration::from_millis(220));
+            cx.update(|w, cx| w.simulate_next_frame(cx));
             cx.run_until_parked();
         };
         cx.update(|w, _| w.activate_window());
@@ -1653,6 +1743,80 @@ mod scene_tests {
         cx.update(|_, cx| cx.set_reduce_motion(true));
         drain(cx);
         assert!(!pending());
+    }
+
+    #[gpui::test]
+    fn scene_surfaces_share_display_ticks_even_on_a_fast_screen(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, Render};
+        use std::{cell::Cell, rc::Rc};
+
+        struct Host(Rc<Cell<u32>>);
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let paints = self.0.clone();
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |_, _, window, cx| {
+                        paints.set(paints.get() + 1);
+                        if !loops_paused(window, cx) {
+                            // Account for time spent laying out chat before paint.
+                            set_test_now(Some(now() + Duration::from_millis(4)));
+                            for _ in 0..4 {
+                                schedule_scene_frame(window, cx);
+                            }
+                        }
+                    },
+                )
+                .size_full()
+            }
+        }
+
+        let start = Instant::now();
+        set_test_now(Some(start));
+        let paints = Rc::new(Cell::new(0));
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let (_, cx) = cx.add_window_view(|_, _| Host(paints.clone()));
+        let display = cx.update(|w, cx| {
+            w.activate_window();
+            w.display(cx).unwrap().id()
+        });
+        let screens = [
+            (60, true),
+            (120, true),
+            (120, false),
+            (60, false),
+            (60, true),
+        ];
+        for (second, (hz, reported)) in screens.into_iter().enumerate() {
+            let period = Duration::from_secs(1) / hz;
+            cx.simulate_display_refresh_interval_change(display, reported.then_some(period));
+            cx.update(|w, _| w.refresh());
+            cx.run_until_parked();
+            let before = paints.get();
+            for tick in 1..=hz {
+                set_test_now(Some(
+                    start + Duration::from_secs(second as u64) + period * tick,
+                ));
+                assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 1);
+                cx.run_until_parked();
+            }
+            assert_eq!(
+                paints.get() - before,
+                SCENE_FPS,
+                "display at {hz} Hz, reported={reported}"
+            );
+        }
+        // A missed second needs one current pose, never a backlog of frames.
+        let before = paints.get();
+        set_test_now(Some(start + Duration::from_secs(screens.len() as u64 + 1)));
+        assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 1);
+        cx.run_until_parked();
+        assert_eq!(paints.get() - before, 1);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.update(|w, cx| w.simulate_next_frame(cx));
+        cx.run_until_parked();
+        assert_eq!(cx.update(|w, cx| w.simulate_next_frame(cx)), 0);
+        set_test_now(None);
     }
 
     #[test]

@@ -141,13 +141,19 @@ a celebration. The painters need no message text, project path, account
 data or network access. All recipes ship in the app. There is no external
 theme loader or script execution.
 
-One `SceneClock` per moving surface drives all its layers. The loop
-scheduler coalesces requests per view at 15 fps, or 6 fps under thermal
-pressure. `SCENE_DRIFT` sets the weather cycle. `COMPANION_GREETING` and
-`COMPANION_CELEBRATION` limit one-shot gestures. A narrow portrait needs
-no timer at rest. Hidden or inactive windows, focused menus, modal dialogs
-and **Reduce motion** pause animation. Normal task controls communicate
-status independently of the artwork.
+One `SceneClock` per moving surface drives all its layers. Use elapsed
+time for positions and poses so the choreography survives a missed frame
+or a change of display. `SCENE_DRIFT` sets the weather cycle.
+`COMPANION_GREETING` and `COMPANION_CELEBRATION` limit one-shot gestures.
+
+Moving surfaces in a view share a GPUI display callback. Scenes target
+60 fps, or 30 fps in Low Power Mode. Faster displays can skip refreshes
+without laying out the chat. Under serious or critical thermal pressure,
+scenes fall back to the same 6 fps timer as other loops. The ordinary
+`ticker` still requests 15 fps in normal use. A narrow portrait needs
+no frames at rest. Hidden or inactive windows, focused menus, modal
+dialogs and **Reduce motion** pause animation. Normal task controls
+communicate status independently of the artwork.
 
 In the component shell, run
 `cargo test --locked -p maple-agent-app --bin maple-agent -- scene appearance_theme ui::theme::`.

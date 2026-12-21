@@ -27,6 +27,10 @@ fn train(b: Rect, f: Frame, u: f32, track: f32, window: &mut Window, cx: &mut Ap
     let length = u * 438.;
     let phase = (f.seconds / motion::SCENE_DRIFT.as_secs_f32() * 1.5 + 0.46).fract();
     let left = b.left().as_f32() - length + (length + b.size.width.as_f32()) * phase;
+    // GPUI rounds both edges to device pixels. Start on a whole pixel so
+    // the carriage windows can't stretch and shrink by a pixel in transit.
+    let scale = window.scale_factor();
+    let left = (left * scale).round() / scale;
     let top = track - 38. * u;
     if artwork(EXPRESS, rect(left, top, length, 40. * u), window, cx) {
         glow(
@@ -223,18 +227,22 @@ pub(super) fn platform(b: Rect, f: Frame, window: &mut Window, cx: &mut App) {
     let left = train(b, f, u, y + h * 0.592, window, cx);
     artwork(STATION, b, window, cx);
 
-    // Strips of light slide across the wet platform under the passing cars.
-    for car in [42., 166., 290.] {
-        for window_x in [0., 17., 51., 68.] {
-            let lit = left + (car + window_x) * u;
-            if lit > x - 20. * u && lit < x + w {
+    // The strips of reflected light don't overlap. Batch their draw order
+    // so GPUI does one bounds lookup even when the whole train is in view.
+    window.paint_layer(|window| {
+        for car in [42., 166., 290.] {
+            for window_x in [0., 17., 51., 68.] {
+                let lit = left + (car + window_x) * u;
+                if lit <= x - 20. * u || lit >= x + w {
+                    continue;
+                }
                 for (depth, dx, length) in [(0.76, 0., 13.), (0.79, 3., 8.), (0.86, -5., 16.)] {
                     let strip = rect(lit + dx * u, y + h * depth, length * u, 1.6 * u);
                     window.paint_quad(fill(strip, rgb(0xffc798).opacity(0.56)));
                 }
             }
         }
-    }
+    });
 
     // Keep the gates wholly inside the first third of the platform. The
     // station cat can range out beside them without its paws clipping.
