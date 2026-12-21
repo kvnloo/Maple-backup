@@ -104,6 +104,7 @@ impl ChatScreen {
         // pane can report the rows on screen like the list's own wheel.
         self.painted_rows.set(None);
         let painted_rows = self.painted_rows.clone();
+        let scene = theme::scene::active(cx);
         // Only the visible items (plus a small overdraw) are built each
         // frame; the list measures and caches the rest. Everything else is
         // read through the entity so nothing is cloned per frame.
@@ -128,6 +129,7 @@ impl ChatScreen {
             let entrance = chat.row_motion.entrance(&item.id, now, reduced);
             let body = open.then(|| {
                 let render_ctx = RenderCtx {
+                    scene,
                     selection: selection.clone(),
                     base_ordinal: Some(chat.markdown_cache.ordinal_for(&item.id)),
                     focus: transcript_focus.clone(),
@@ -1440,6 +1442,7 @@ fn render_message(item: &AgentTimelineItem, revision: u64, transcript: &Transcri
         .then(|| copy_message_button(&item.id, &group, display.clone(), transcript.render.view));
     if is_user {
         let user_ctx = RenderCtx {
+            scene: ctx.scene,
             selection: ctx.selection.clone(),
             base_ordinal: ctx.base_ordinal.map(|base| base + 2048),
             focus: ctx.focus.clone(),
@@ -1478,6 +1481,10 @@ fn render_message(item: &AgentTimelineItem, revision: u64, transcript: &Transcri
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
+                        .when_some(
+                            ctx.scene.and_then(|scene| scene.message),
+                            |bubble, style| style(bubble),
+                        )
                         .text_color(gpui::rgb(theme::text_primary()))
                         .child(rich_text::plain_paragraph(
                             display.clone(),
@@ -2281,6 +2288,7 @@ fn render_tool(
 /// accessibility tree.
 fn readable_ctx(ctx: &RenderCtx) -> RenderCtx {
     RenderCtx {
+        scene: ctx.scene,
         base_ordinal: ctx.base_ordinal,
         ..RenderCtx::default()
     }

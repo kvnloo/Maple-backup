@@ -1,11 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="140" height="96" viewBox="16 49 70 48">
   <defs>
-    <radialGradient id="ground">
-      <stop stop-color="#0f2a48" stop-opacity=".84"/>
-      <stop offset=".56" stop-color="#173763" stop-opacity=".63"/>
-      <stop offset="1" stop-color="#204c68" stop-opacity="0"/>
-    </radialGradient>
     <radialGradient id="belly" cx=".29" cy=".37" r=".78">
       <stop stop-color="#fffdea"/>
       <stop offset=".35" stop-color="#fffefa"/>
@@ -24,12 +19,6 @@
       <stop offset=".7" stop-color="#566da1" stop-opacity=".39"/>
       <stop offset="1" stop-color="#749ac0" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="fringe" x1=".8" y1="0" x2=".15" y2="1">
-      <stop stop-color="#8c173b"/>
-      <stop offset=".48" stop-color="#e5353f"/>
-      <stop offset=".78" stop-color="#fa5449"/>
-      <stop offset="1" stop-color="#b5233d"/>
-    </linearGradient>
     <linearGradient id="brass" x2=".4" y2="1">
       <stop stop-color="#ffedaf"/>
       <stop offset=".55" stop-color="#e99947"/>
@@ -44,8 +33,6 @@
     </g>
   </defs>
 
-  <ellipse cx="51" cy="90.5" rx="34" ry="6.2" fill="url(#ground)"/>
-  <ellipse cx="51" cy="90.5" rx="21" ry="2.5" fill="#122d42" opacity=".43"/>
   <path d="M27.5 73.3C27.6 60.5 37.2 51 50.8 51c14.5 0 24.9 10.3 24.9 22.6
            0 11.4-9.1 17.5-24.8 17.5-14.9 0-23.6-5.6-23.4-17.8Z"
         fill="url(#belly)" stroke="url(#edge)" stroke-width=".95"/>
@@ -62,19 +49,4 @@
   <use xlink:href="#button" x="47.6" y="70.2"/>
   <use xlink:href="#button" x="47.1" y="79.4"/>
 
-  <!-- The fringe stays against the snow as the collar follows the head. -->
-  <path d="M60 60q8 5 8 11-1 6-8 12l-7-4q5-4 6-9Z" fill="#475d8a" opacity=".32"/>
-  <g stroke="#9d1f39" stroke-width="1.7" stroke-linecap="round">
-    <path d="M55.5 75.8 52.9 79m5-1.6L56 81m4.4-2.7L59 82.2m4-3-1 3.5"/>
-  </g>
-  <path d="M58.7 57C62.9 66.8 58.5 72 54 76q4 3.8 10 3.7c5-4.6 5.1-14.3.8-23.8Z"
-        fill="url(#fringe)" stroke="#94223d" stroke-width=".68"/>
-  <path d="M56.4 73.4q4.2 3.6 9.7 3.4m-7.7-6.4q4.1 3.1 8.9 3" fill="none" stroke="#ffdfa0" stroke-width="1.65"/>
-  <path d="M61.3 62q1.4 4.1-1.1 8.5" fill="none" stroke="#ff9b6c" stroke-width="1.3" stroke-linecap="round"/>
-
-  <path d="M24 90.7q3.7-2.8 7.5-1.7Q34 85.8 38 89q7 .2 9.2 2.2Z" fill="#d4edfa"/>
-  <path d="M26.2 90q3-2.4 5.3-1Q34.7 85.4 38 89q4.3-.5 6 1.2-7.2-1.1-10 .1Z" fill="#fbfbef"/>
-  <path d="M60 91q4.6-2.3 8.3-2 4.7-3.2 7.6.5 3-.4 4.5 1.4Z" fill="#bcdeec"/>
-  <path d="M66.1 89.6q5.4-4.9 9.8-.1-4-1.4-9.8.1Z" fill="#f2fcff"/>
-  <path d="M20 91h2.2m9.5 1.7h7m8.1.8h3.5m22.8-1.3h3" stroke="#cfedff" stroke-width=".74" stroke-linecap="round" opacity=".76"/>
 </svg>

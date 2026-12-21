@@ -21,7 +21,7 @@ fn strand(bounds: Rect, frame: Frame, small: bool, window: &mut Window, cx: &mut
     let h = bounds.size.height.as_f32();
     let n = (w / if small { 190. } else { 290. }).round().clamp(1., 10.) as usize;
     let span = w / n as f32;
-    let drop = if small { h * 0.39 } else { (h * 0.2).min(44.) };
+    let drop = if small { h * 0.58 } else { (h * 0.2).min(44.) };
     let left = bounds.left().as_f32();
     let top = bounds.top().as_f32() + 1.;
     let mut cord = PathBuilder::stroke(px(if small { 1. } else { 1.4 }));
@@ -48,7 +48,7 @@ fn strand(bounds: Rect, frame: Frame, small: bool, window: &mut Window, cx: &mut
     };
     // A halo overlaps the previous bulb. Submit by material so GPUI can
     // batch every shadow together, then all the lit glass.
-    let r = if small { 1.85 } else { 3.3 };
+    let r = if small { 2.55 } else { 3.3 };
     for i in 0..n * bulbs {
         let (x, y) = wire(i as f32 + 0.5);
         window.paint_quad(fill(rect(x - r * 0.5, y, r, r * 1.4), rgb(0xb59760)));
@@ -99,6 +99,159 @@ fn strand(bounds: Rect, frame: Frame, small: bool, window: &mut Window, cx: &mut
                 window.paint_path(path, rgb(0xf4ca78).opacity(0.82));
             }
             dot(window, x, y, 1.9 * unit, 0xffe4a4, 1.);
+        }
+    }
+}
+
+/// Glass and cut metal hang down along both sides of the transcript.
+/// Leave a clear channel on the inside edge next to text and scrollbars.
+pub(super) fn pendants(bounds: Rect, right: bool, frame: Frame, window: &mut Window, cx: &mut App) {
+    let width = bounds.size.width.as_f32();
+    if width < 32. || bounds.size.height < px(130.) {
+        return;
+    }
+    let u = ((width - 12.) / 82.)
+        .min(1.)
+        .min(bounds.size.height.as_f32() / 290.);
+    let top = bounds.top().as_f32();
+    let edge_tint = rgb(0x225775);
+    let mut veil = bounds;
+    veil.size.width = veil.size.width.min(px(166.));
+    if right {
+        veil.origin.x = bounds.right() - veil.size.width;
+    }
+    window.paint_quad(fill(
+        veil,
+        gpui::linear_gradient(
+            if right { 270. } else { 90. },
+            gpui::linear_color_stop(edge_tint.opacity(0.20), 0.),
+            gpui::linear_color_stop(edge_tint.opacity(0.), 1.),
+        ),
+    ));
+    let pace = frame.seconds / motion::SCENE_DRIFT.as_secs_f32() * TAU;
+    let edge = if right {
+        bounds.right().as_f32() - 10.
+    } else {
+        bounds.left().as_f32() + 5.
+    };
+    let direction = if right { -1. } else { 1. };
+    let drops = if right {
+        [(24., 100., 36., CRANBERRY), (62., 48., 26., GOLD)]
+    } else {
+        [(27., 69., 39., CRANBERRY), (63., 128., 25., GOLD)]
+    };
+    for (i, (x, length, size, sprite)) in drops.into_iter().enumerate() {
+        let pivot = edge + direction * x * u;
+        let angle = 0.052 * (pace * (5. + i as f32) + direction * 0.87).sin();
+        let dest = pivot + angle.sin() * length * u;
+        let end = top + length * u * angle.cos();
+        let side = size * u;
+        let mut line = PathBuilder::stroke(px(0.87));
+        line.move_to(point(px(pivot), px(top)));
+        line.line_to(point(px(dest), px(end)));
+        if let Ok(path) = line.build() {
+            window.paint_path(path, rgb(0xd5b065).opacity(0.8));
+        }
+        glow(window, pivot, top + 1., 11. * u, 0xffae40, 0.49);
+        dot(window, pivot, top + 1., 3.3 * u, 0xd49b44, 1.);
+        dot(window, pivot - 0.4, top + 1., 1.6 * u, 0xffffdd, 1.);
+        for n in [0.28, 0.72] {
+            let hook = pivot + (dest - pivot) * n;
+            let y = top + (end - top) * n;
+            dot(window, hook, y, 1.94 * u, 0xffdd8e, 0.95);
+            dot(window, hook, y - 0.4, 0.91 * u, 0xffffe5, 1.);
+        }
+        glow(
+            window,
+            dest,
+            end + side * 0.55,
+            side * 0.82,
+            if i == 0 { 0xf78452 } else { 0xffbd4c },
+            0.28,
+        );
+        artwork(
+            sprite,
+            rect(dest - side * 0.5, end - 0.07 * side, side, side * 1.2),
+            window,
+            cx,
+        );
+    }
+    bough(bounds, u, right, window, cx);
+    answer(bounds, right, u, frame, window, cx);
+}
+
+/// Small, asymmetric clusters tie the pendant threads into the ceiling.
+fn bough(bounds: Rect, u: f32, right: bool, window: &mut Window, cx: &mut App) {
+    if let Some(sheet) = super::super::asset(include_bytes!("bough.svg"), window, cx) {
+        let x = if right {
+            bounds.right().as_f32() - 104. * u
+        } else {
+            bounds.left().as_f32()
+        };
+        let top = bounds.top().as_f32();
+        let slot = rect(x, top, 104. * u, 32. * u);
+        let atlas = rect(
+            x,
+            if right { top - 36. * u } else { top },
+            104. * u,
+            68. * u,
+        );
+        let _ = window.paint_image(slot, atlas, Default::default(), sheet, 0, false);
+    }
+}
+
+/// An answering glint runs up each edge, from the skating star and the
+/// robin's perch to the two ornaments. Its short trail follows the same path.
+fn answer(bounds: Rect, right: bool, u: f32, frame: Frame, window: &mut Window, cx: &mut App) {
+    let start = if right { 0.43 } else { 0.29 };
+    let progress = (frame.celebration - start) / 0.50;
+    if !(0.0..1.14).contains(&progress) || bounds.size.height < px(420.) {
+        return;
+    }
+    let width = bounds.size.width.as_f32().min(128.);
+    let edge = if right {
+        bounds.right().as_f32()
+    } else {
+        bounds.left().as_f32()
+    };
+    let direction = if right { -1. } else { 1. };
+    let bottom = bounds.bottom().as_f32() - if right { 123. } else { 215. };
+    let top = bounds.top().as_f32() + u * if right { 120. } else { 92. };
+    let path = |t: f32| {
+        let drift = (t * TAU * 1.25).sin() * (t * TAU * 0.5).sin();
+        let x = edge + direction * width * (0.42 + 0.26 * drift);
+        let y = bottom + (top - bottom) * motion::smoothstep(t);
+        (x, y)
+    };
+    for i in 1..=22 {
+        let age = i as f32 / 22.;
+        let t = progress - age * 0.14;
+        if !(0.0..1.).contains(&t) {
+            continue;
+        }
+        let (x, y) = path(t);
+        let bright = (1. - age) * (t * TAU * 0.5).sin();
+        dot(
+            window,
+            x + (i as f32 * 47.).sin() * 8. * age,
+            y,
+            1.9 * u * (1. - age),
+            0xffce6e,
+            bright,
+        );
+    }
+    if progress < 1. {
+        let (x, y) = path(progress);
+        let light = (progress * TAU * 0.5).sin().sqrt();
+        let side = light * u * 33.;
+        if side >= 1. {
+            glow(window, x, y, 24. * u, 0xffc85b, 0.78 * light);
+            artwork(
+                include_bytes!("north-star.svg"),
+                rect(x - side * 0.5, y - side * 0.5, side, side),
+                window,
+                cx,
+            );
         }
     }
 }

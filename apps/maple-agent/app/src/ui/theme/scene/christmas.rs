@@ -1,13 +1,20 @@
 //! Christmas, composed like a winter postcard. The sky and the village
 //! recede independently as the space around the task column shrinks.
 
+mod chrome;
+mod greenery;
 mod lights;
+mod park;
+mod robin;
 mod sky;
 mod sleigh;
+mod weather;
 
-use super::{Frame, Layer, Rect, Region, Scene, artwork, dot, glow, rect, snowman, village};
+use super::{
+    Frame, Glide, Layer, Layout, Rect, Region, Scene, artwork, dot, glow, rect, snowman, village,
+};
 use crate::ui::motion;
-use gpui::{App, Window};
+use gpui::{App, Pixels, Window, px};
 
 const LANTERN_KEEPER: Layer = Layer::new(village::CLEARING, snowman::paint);
 const VILLAGE: Layer = Layer::new(Region::Landscape, village::paint);
@@ -16,21 +23,89 @@ pub(crate) const CHRISTMAS: Scene = Scene {
     welcome: &[
         Layer::new(Region::Above, sky::paint).min_size(120., 48.),
         Layer::new(Region::Above, sleigh::paint).min_size(660., 156.),
-        Layer::new(Region::Above, snow::<0>).min_size(40., 34.),
+        Layer::new(Region::Above, weather::sky).min_size(40., 34.),
         Layer::new(Region::Above, lights::garland).min_size(120., 20.),
         VILLAGE,
-        LANTERN_KEEPER,
-        Layer::new(Region::Below, snow::<173>).min_size(40., 34.),
+        LANTERN_KEEPER.travel(across_lake),
+        Layer::new(Region::Below, weather::shore).min_size(40., 34.),
+        Layer::new(Region::Left, weather::left).min_size(18., 64.),
+        Layer::new(Region::Right, weather::right).min_size(18., 64.),
+    ],
+    conversation: &[
+        Layer::new(Region::Above, sky::conversation).min_size(120., 34.),
+        Layer::new(Region::Above, weather::sky).min_size(60., 26.),
+        Layer::new(Region::Left, left_margin).min_size(9., 54.),
+        Layer::new(Region::Right, right_margin).min_size(9., 54.),
+    ],
+    panel: &[
+        Layer::new(Region::Full, weather::panel),
+        Layer::new(Region::Full, greenery::crown).min_size(150., 66.),
+    ],
+    foyer: &[
+        Layer::new(Region::Full, park::post_office),
+        Layer::new(Region::Full, weather::park),
+    ],
+    stage: &[
+        Layer::new(Region::Full, park::ice),
+        Layer::new(Region::Stage, snowman::paint).travel(across_park),
+        Layer::new(Region::Full, weather::park),
     ],
     compact: &[
         VILLAGE,
         LANTERN_KEEPER,
-        Layer::new(Region::Full, snow::<173>).min_size(40., 34.),
+        Layer::new(Region::Full, weather::shore).min_size(40., 34.),
     ],
     rail: &[Layer::new(Region::Portrait, snowman::paint)],
     trim: &[Layer::new(Region::Full, lights::trim).min_size(120., 20.)],
     corner: &[Layer::new(Region::Full, village::sprig).min_size(84., 25.)],
+    new_task: Some(chrome::new_task),
+    selected_task: Some(chrome::selected_task),
+    composer: Some(chrome::composer),
+    message: Some(chrome::message),
+    code_header: Some(chrome::code_header),
 };
+
+/// Distribute the path across all usable ice. Even when only one side
+/// of the original clearing has room, the skates never slide in place.
+fn glide(seconds: f32, left: Pixels, right: Pixels) -> (Pixels, Glide) {
+    let mut skate = snowman::skating(seconds);
+    let reach = (left + right) * 0.5;
+    skate.velocity *= (reach / px(38.)).min(1.);
+    ((right - left) * 0.5 + reach * skate.offset, skate)
+}
+
+fn across_lake(layout: Layout, actor: Rect, seconds: f32) -> (Pixels, Glide) {
+    let band = layout.area(Region::Landscape);
+    let (house, tree) = village::foreground(band);
+    let fence = house.left() + house.size.width * (324. / 380.);
+    let branch = tree.center().x - tree.size.width / 3.;
+    let reach = (actor.size.width * 0.9).min(band.size.width * 0.123);
+    glide(
+        seconds,
+        (actor.left() - fence - px(5.)).clamp(px(0.), reach),
+        (branch - actor.right() - px(4.)).clamp(px(0.), reach),
+    )
+}
+
+fn across_park(layout: Layout, actor: Rect, seconds: f32) -> (Pixels, Glide) {
+    let park = layout.bounds;
+    let left = (actor.left() - park.left() - park.size.width * 0.23).max(px(0.));
+    let right = (park.right() - actor.right() - px(7.)).max(px(0.));
+    glide(seconds, left, right)
+}
+
+fn left_margin(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
+    lights::pendants(bounds, false, frame, window, cx);
+    weather::left(bounds, frame, window, cx);
+    greenery::corner(bounds, false, frame, window, cx);
+}
+
+fn right_margin(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
+    lights::pendants(bounds, true, frame, window, cx);
+    weather::right(bounds, frame, window, cx);
+    greenery::corner(bounds, true, frame, window, cx);
+    robin::paint(bounds, frame, window, cx);
+}
 
 // A particle's identity depends only on its index. Adding more flakes as a
 // window grows preserves the existing field and never restarts a trajectory.
@@ -41,37 +116,6 @@ fn seed(i: usize, stream: u32) -> f32 {
     bits ^= bits >> 15;
     bits = bits.wrapping_mul(0x846c_a68b);
     ((bits ^ (bits >> 16)) >> 8) as f32 / 16_777_216.
-}
-
-fn snow<const OFFSET: usize>(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
-    let (w, h) = (bounds.size.width.as_f32(), bounds.size.height.as_f32());
-    let t = frame.seconds / motion::SCENE_DRIFT.as_secs_f32();
-    let count = ((w * h / 2750.) as usize).clamp(12, 150);
-    let wind = 9. * (t * std::f32::consts::TAU).sin();
-    for i in OFFSET..OFFSET + count {
-        let depth = seed(i, 17);
-        let phase = seed(i, 33);
-        let falling = (seed(i, 54) + t * (220. + 440. * depth) / h).fract();
-        let x = bounds.left().as_f32()
-            + (seed(i, 92) * w + (t * 11. + phase * 53.).sin() * (3. + 8. * depth) + wind * depth)
-                .rem_euclid(w);
-        let y = bounds.top().as_f32() + h * falling;
-        let fade = (falling.min(1. - falling) * h / 18.).min(1.);
-        let alpha = (0.28 + 0.56 * depth) * fade;
-        if i % 23 == 7 && h > 110. {
-            let side = (6. + depth * 6.) * motion::smoothstep(fade);
-            if side >= 1. {
-                artwork(
-                    include_bytes!("christmas/crystal.svg"),
-                    rect(x - side * 0.5, y - side * 0.5, side, side),
-                    window,
-                    cx,
-                );
-            }
-        } else {
-            dot(window, x, y, 0.5 + depth * depth * 1.25, 0xe6fbff, alpha);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -88,6 +132,7 @@ mod tests {
             (include_bytes!("christmas/crystal.svg"), 20, 20),
             (include_bytes!("christmas/cranberry.svg"), 80, 96),
             (include_bytes!("christmas/gold.svg"), 80, 96),
+            (include_bytes!("christmas/bough.svg"), 104, 68),
             (include_bytes!("christmas/sleigh.svg"), 144, 100),
             (include_bytes!("christmas/reindeer.svg"), 104, 80),
         ] {

@@ -763,9 +763,26 @@ mod contrast_tests {
         0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
     }
 
-    fn contrast(a: u32, b: u32) -> f64 {
+    pub(super) fn contrast(a: u32, b: u32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Scenes may replace flat fills with gradients. Check each stop with
+    /// the same inks and drag highlight used in the transcript.
+    pub(super) fn assert_chat_surfaces(theme: &Theme, message: [u32; 2], header: [u32; 2]) {
+        let p = theme.colors;
+        for fill in message {
+            let selected =
+                u32::from(gpui::rgb(fill).blend(theme.transcript_selection().to_rgb())) >> 8;
+            assert!(contrast(p.text_primary, fill) >= 4.5);
+            assert!(contrast(p.text_primary, selected) >= 4.5);
+        }
+        for fill in header {
+            for ink in [p.text_muted, p.text_secondary, p.status_success] {
+                assert!(contrast(ink, fill) >= 4.5);
+            }
+        }
     }
 
     /// Bright decorative accents also tint text selections. Measure the

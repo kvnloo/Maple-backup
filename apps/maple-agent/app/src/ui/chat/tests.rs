@@ -1507,6 +1507,43 @@ mod state_tests {
     }
 
     #[gpui::test]
+    fn theme_scene_keeps_the_margins_interactive(cx: &mut TestAppContext) {
+        use crate::ui::theme::scene::Signal;
+
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (chat, cx) = chat_window(cx, |chat, cx| {
+            christmas_scene(cx);
+            chat.visible = true;
+            chat.sidebar_collapsed = false;
+            chat.replace_timeline(long_timeline());
+        });
+        let editor = cx.debug_bounds("composer-box").expect("composer");
+        let view = chat.read_with(cx, |chat, _| chat.list_state.viewport_bounds());
+        assert_eq!(editor.left(), view.left());
+        assert_eq!(editor.right(), view.right());
+        assert!(view.left() > SIDEBAR_WIDTH + px(48.));
+        assert!(view.right() < px(1200. - 48.));
+
+        // The rink and the candy cane leave wheel events for the pane,
+        // even directly over an ornament or the skating companion.
+        wheel_at(cx, 600., 300., wheel_pixels(400.));
+        for (x, y) in [(319., 104.), (326., 697.), (1150., 762.), (1195., 300.)] {
+            let ix = reference_row(&chat, cx);
+            let before = row_top(&chat, cx, ix).unwrap();
+            wheel_at(cx, x, y, wheel_pixels(60.));
+            assert_eq!(row_top(&chat, cx, ix), Some(before + px(60.)));
+        }
+        let at = gpui::point(px(1168.), px(123.));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, _| {
+            assert_eq!(chat.popup.open_key(), Some(&ChatPopup::Transcript(at)));
+            assert!(matches!(chat.scene_signal(), Signal::Covered));
+        });
+    }
+
+    #[gpui::test]
     fn theme_scene_follows_only_the_live_foreground_run(cx: &mut TestAppContext) {
         use crate::ui::theme::scene::Signal;
         use maple_agent::agent::{
@@ -1519,6 +1556,8 @@ mod state_tests {
             christmas_scene(cx);
             cx.set_reduce_motion(false);
             this.window_active = true;
+            this.visible = false;
+            assert!(matches!(this.scene_signal(), Signal::Covered));
             this.visible = true;
             this.handle_run_event("s1", "run", Started, cx);
             assert!(matches!(this.scene_signal(), Signal::Working));

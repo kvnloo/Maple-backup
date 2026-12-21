@@ -39,7 +39,7 @@ pub(super) fn sprig(bounds: Rect, _frame: Frame, window: &mut Window, cx: &mut A
     artwork(SPRIG, corner, window, cx);
 }
 
-fn foreground(bounds: Rect) -> (Rect, Rect) {
+pub(super) fn foreground(bounds: Rect) -> (Rect, Rect) {
     let x = bounds.left().as_f32();
     let y = bounds.top().as_f32();
     let w = bounds.size.width.as_f32();
@@ -129,7 +129,7 @@ fn chimney_and_lantern(chalet: Rect, phase: f32, window: &mut Window) {
     );
 }
 
-fn twinkle(tree: Rect, phase: f32, window: &mut Window) {
+pub(super) fn twinkle(tree: Rect, phase: f32, window: &mut Window) {
     let unit = tree.size.height.as_f32() / 220.;
     let bulbs = [
         (120., 30.),

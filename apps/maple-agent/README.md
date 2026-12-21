@@ -190,10 +190,11 @@ agent runtime; its desktop Agent page points users to Maple Work.
   most-used models for the selected range and metric; the per-model table lists
   every model that ran.
 - The default theme follows the system. In **Settings → Appearance → Change
-  theme**, choose **Christmas** for a snowy village and a snowman who keeps
-  you company as you work. Hover over him to say hello. **Reduce motion**
-  keeps the artwork still. See [theme scenes](docs/motion.md#theme-scenes)
-  for the layout and animation rules.
+  theme**, choose **Christmas** for a snowy village, a skating snowman and
+  a robin by the reply box. Hover over the snowman to say hello. When a
+  task finishes, watch for the star toss. **Reduce motion** keeps the
+  artwork still. See [theme scenes](docs/motion.md#theme-scenes) for the
+  layout and animation rules.
   On Linux, the protected GUI starts a portal-only child of the same executable
   (`--internal-theme-watch`). The child receives only desktop-bus environment,
   never opens Maple state, disables core dumps, and exits when its parent pipe

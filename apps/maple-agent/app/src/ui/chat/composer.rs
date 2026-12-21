@@ -155,7 +155,8 @@ pub(super) const EMPTY_PANE_PADDING_REMS: f32 = 1.5;
 /// as each frame is laid out so the next one can start from the screen.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ComposerFrame {
-    /// Whole new-task column, including the heading, privacy note and notices.
+    /// Whole new-task column, including the heading, privacy note and notices,
+    /// or the editor's padded reading column in a conversation.
     /// Decorations must stay outside these bounds, even while resizing.
     pub(super) content: gpui::Bounds<gpui::Pixels>,
     /// The composer region: cards, composer box, palette, padding.
@@ -314,7 +315,9 @@ impl ChatScreen {
             |slot, scene| {
                 // The animated inset already clears the toolbar and spinner.
                 // This canvas stays inside the draggable spacer, with no hitbox.
-                slot.relative().h_full().child(scene.trim())
+                slot.relative()
+                    .h_full()
+                    .child(scene.trim(self.scene_signal()))
             },
         ))
         .when_some(self.host_reconnect_status(), |row, status| {
@@ -1360,6 +1363,10 @@ impl ChatScreen {
             .overflow_y_scroll()
             .text_sm()
             .text_color(gpui::rgb(theme::text_primary()));
+        let render_ctx = crate::ui::rich_text::RenderCtx {
+            scene: theme::scene::active(cx),
+            ..Default::default()
+        };
         for (index, turn) in btw.turns.iter().enumerate() {
             // Finished turns never change; only the last one is re-parsed.
             let revision = if index == last { btw.revision } else { 0 };
@@ -1379,12 +1386,20 @@ impl ChatScreen {
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
+                        .when_some(
+                            render_ctx.scene.and_then(|scene| scene.message),
+                            |bubble, style| style(bubble),
+                        )
                         .text_color(gpui::rgb(theme::text_primary()))
                         .child(turn.question.clone()),
                 ),
             );
             if !turn.answer.is_empty() {
-                body = body.child(div().pr_8().child(markdown::render(&document)));
+                body = body.child(
+                    div()
+                        .pr_8()
+                        .child(markdown::render_with(&document, &render_ctx)),
+                );
             } else if btw.pending && index == last {
                 body = body.child(
                     div()

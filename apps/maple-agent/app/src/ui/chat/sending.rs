@@ -435,20 +435,24 @@ impl ChatScreen {
                 // bubble under it, and no bubble without text.
                 let bubble = (!preview.text.trim().is_empty()).then(|| {
                     crate::ui::typography::chat_reading(div())
-                        .id("pending-send-body")
-                        .debug_selector(|| "pending-send-body".to_string())
                         .max_w(gpui::relative(0.75))
-                        .max_h(px(180.))
-                        .overflow_y_scroll()
-                        // A long message scrolls inside its bubble; the
-                        // pane must not scroll the transcript as well.
-                        .on_scroll(|_, _, cx| cx.stop_propagation())
                         .px_4()
                         .py_2()
                         .rounded(theme::RADIUS_MD)
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
+                        .when_some(
+                            theme::scene::active(cx).and_then(|scene| scene.message),
+                            |bubble, style| style(bubble),
+                        )
+                        .id("pending-send-body")
+                        .debug_selector(|| "pending-send-body".to_string())
+                        .max_h(px(180.))
+                        .overflow_y_scroll()
+                        // A long message scrolls inside its bubble; the
+                        // pane must not scroll the transcript as well.
+                        .on_scroll(|_, _, cx| cx.stop_propagation())
                         .text_color(gpui::rgb(theme::text_primary()))
                         .child(preview.text.clone())
                 });

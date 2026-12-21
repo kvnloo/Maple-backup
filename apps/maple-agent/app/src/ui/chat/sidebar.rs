@@ -1613,7 +1613,6 @@ impl Sidebar {
         self.popup.open(SidebarPopup::Task(session_id.into()), cx);
     }
 
-    #[cfg(test)]
     pub(super) fn list(&self) -> &gpui::ListState {
         &self.list
     }
@@ -3299,7 +3298,15 @@ impl Sidebar {
                     })
                     .child(icon(name, px(16.), color))
                     .child(label)
-                    .hover_bg(gpui::rgb(theme::bg_sidebar_row_hover()))
+                    .map(|button| {
+                        if !search
+                            && let Some(finish) = theme::scene::active(cx).and_then(|s| s.new_task)
+                        {
+                            finish(button)
+                        } else {
+                            button.hover_bg(gpui::rgb(theme::bg_sidebar_row_hover()))
+                        }
+                    })
                     .into_any_element()
             }
             Some(SidebarEntry::ProjectsHeader) => self.render_projects_header(window, cx),
@@ -4291,6 +4298,16 @@ impl Sidebar {
         )
     }
 
+    /// The active task can have a theme marker in its unused checkbox
+    /// slot. It always yields to selection and pointer controls.
+    fn task_marker(&self, row: &SidebarRow, current: bool, cx: &gpui::App) -> Option<Div> {
+        if !current || !self.selected_tasks.is_empty() {
+            return None;
+        }
+        let marker = theme::scene::active(cx)?.selected_task?;
+        Some(marker().group_hover(row.group.clone(), |style| style.opacity(0.)))
+    }
+
     /// One task row: title, its project, and hover actions. The last
     /// hover button moves the task one rung forward; the overflow menu
     /// reaches every later rung and the way back to active.
@@ -4331,11 +4348,13 @@ impl Sidebar {
         // header's does, so the action strip over it never shows as a patch.
         let menu_open = self.popup.is_open(&SidebarPopup::Task(row.id.clone()));
         let row_bg = if menu_open {
-            hover_bg
+            Some(hover_bg)
         } else if is_selected || bulk_selected {
-            theme::bg_sidebar_row_selected()
+            Some(theme::bg_sidebar_row_selected())
+        } else if theme::scene::active(cx).is_some() {
+            None
         } else {
-            theme::bg_sidebar()
+            Some(theme::bg_sidebar())
         };
         let hover_group = (!renaming && !self.dragging).then_some(&row.group);
         div()
@@ -4397,7 +4416,10 @@ impl Sidebar {
                     .map(|column| match rename_field {
                         Some(field) => column.child(field),
                         None => column.child(row_line(
-                            task_title(&row.title, activity == Some(SessionActivity::Running)),
+                            task_title(
+                                &row.title,
+                                row_bg.is_some() && activity == Some(SessionActivity::Running),
+                            ),
                             hover_group,
                             row_bg,
                             hover_bg,
@@ -4453,6 +4475,7 @@ impl Sidebar {
                     ))
                 },
             )
+            .children(self.task_marker(row, is_selected && !renaming, cx))
             // Out of flow, so source order does not change the row layout.
             // Paint and hit-test above the title and ordinary row actions.
             .child(self.selection_checkbox(row, bulk_selected, cx))
@@ -4529,7 +4552,11 @@ impl Render for Sidebar {
             .size_full()
             .flex()
             .flex_col()
-            .bg(gpui::rgb(theme::bg_sidebar()))
+            // The parent paints an optional scene *behind* this cached
+            // view. It can snow without redrawing a single task row.
+            .when(theme::scene::active(cx).is_none(), |column| {
+                column.bg(gpui::rgb(theme::bg_sidebar()))
+            })
             .child(titlebar::drag_region(
                 div()
                     .id("sidebar-top-row")
@@ -4592,13 +4619,16 @@ fn one_line(text: &str) -> SharedString {
 fn row_line(
     text: impl IntoElement,
     hover_group: Option<&SharedString>,
-    row_bg: u32,
+    row_bg: Option<u32>,
     hover_bg: u32,
 ) -> Div {
     div()
         .relative()
         .overflow_hidden()
         .whitespace_nowrap()
+        // A fixed-color fade would leave a dark rectangle over a painted
+        // sidebar. Truncate the text itself on transparent rows.
+        .when(row_bg.is_none(), |row| row.text_ellipsis())
         .child(text)
         .child(
             div()
@@ -4607,7 +4637,7 @@ fn row_line(
                 .bottom_0()
                 .right_0()
                 .w(ROW_FADE)
-                .bg(row_fade_background(row_bg))
+                .when_some(row_bg, |fade, bg| fade.bg(row_fade_background(bg)))
                 .when_some(hover_group, |fade, group| {
                     fade.group_hover(group.clone(), |style| {
                         style.bg(row_fade_background(hover_bg))

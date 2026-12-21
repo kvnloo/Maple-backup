@@ -469,6 +469,23 @@ impl SceneClock {
         }
     }
 
+    /// A display can stop presenting without drawing a final hidden frame.
+    /// Discard the gap without rewinding the current route.
+    pub(crate) fn suspend(&mut self) {
+        self.previous = None;
+        self.greeting = None;
+    }
+
+    /// The pose at the upcoming draw, also used to locate the hit target
+    /// before deciding whether to start a greeting.
+    pub(crate) fn seconds_at(&self, now: Instant, paused: bool) -> f32 {
+        let delta = self
+            .previous
+            .filter(|_| !paused)
+            .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+        (self.elapsed + delta).as_secs_f32()
+    }
+
     pub fn sample(&mut self, now: Instant, input: SceneInput, paused: bool) -> SceneTime {
         // A window can be laid out before it becomes active. Begin the
         // welcome wave on its first visible frame, never under a dialog.
@@ -481,8 +498,7 @@ impl SceneClock {
             self.engagement
                 .step(f32::from(input.working), PANEL, now, paused);
         if paused {
-            self.greeting = None;
-            self.previous = None;
+            self.suspend();
             return SceneTime {
                 seconds: self.elapsed.as_secs_f32(),
                 engagement,
@@ -1562,6 +1578,7 @@ mod scene_tests {
             Welcome,
             Covered,
             FullComposer,
+            Stage,
             Working,
             Idle,
         }
@@ -1578,15 +1595,22 @@ mod scene_tests {
                             Signal::Idle
                         };
                         host.child(scene.welcome(signal, move || {
-                            let (top, height) = if full { (0., 500.) } else { (150., 200.) };
-                            Bounds::new(
-                                gpui::point(px(50.), px(top)),
-                                gpui::size(px(700.), px(height)),
-                            )
+                            if full {
+                                Bounds::new(
+                                    gpui::point(px(0.), px(0.)),
+                                    gpui::size(px(800.), px(500.)),
+                                )
+                            } else {
+                                Bounds::new(
+                                    gpui::point(px(50.), px(150.)),
+                                    gpui::size(px(700.), px(200.)),
+                                )
+                            }
                         }))
                     }
-                    Self::Working => host.child(scene.sidebar(false, Signal::Working)),
-                    Self::Idle => host.child(scene.sidebar(false, Signal::Idle)),
+                    Self::Stage => host.child(scene.sidebar(false, Signal::Idle, |_| px(300.))),
+                    Self::Working => host.child(scene.sidebar(false, Signal::Working, |_| px(48.))),
+                    Self::Idle => host.child(scene.sidebar(false, Signal::Idle, |_| px(48.))),
                 }
             }
         }
@@ -1615,6 +1639,7 @@ mod scene_tests {
         for (surface, active) in [
             (Surface::Covered, false),
             (Surface::FullComposer, false),
+            (Surface::Stage, true),
             (Surface::Idle, false),
             (Surface::Working, true),
         ] {
@@ -1628,6 +1653,26 @@ mod scene_tests {
         cx.update(|_, cx| cx.set_reduce_motion(true));
         drain(cx);
         assert!(!pending());
+    }
+
+    #[test]
+    fn occlusion_without_a_hidden_paint_does_not_advance_the_scene() {
+        let start = Instant::now();
+        let input = SceneInput {
+            ambient: true,
+            ..Default::default()
+        };
+        let mut clock = SceneClock::new();
+        clock.sample(start, input, false);
+        let at = clock.sample(start + Duration::from_secs(3), input, false);
+        clock.suspend();
+        let resumed = start + Duration::from_secs(60);
+        assert_eq!(clock.seconds_at(resumed, false), at.seconds);
+        assert_eq!(clock.sample(resumed, input, false).seconds, at.seconds);
+        assert_eq!(
+            clock.seconds_at(resumed + Duration::from_secs(1), false),
+            at.seconds + 1.
+        );
     }
 
     #[test]

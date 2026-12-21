@@ -7,7 +7,42 @@ use super::{Frame, Rect, artwork, dot, glow, motion, rect, seed};
 
 const STAR: &[u8] = include_bytes!("north-star.svg");
 
+/// Chat can grow by several lines in a single update. Keep the sky at
+/// a fixed scale behind it and feather the newly exposed horizon.
+pub(super) fn conversation(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
+    let mut sky = bounds;
+    sky.size.height = (bounds.size.width * 0.17).clamp(px(157.), px(203.));
+    // Sit the moon high enough for a short, finished turn. Sleigh and moon
+    // share their horizon so the reindeer pass in front of the disk.
+    let height = bounds.size.height;
+    let level = (height >= sky.size.height * 0.44).then_some(0.26);
+    atmosphere(sky, level, frame, window, cx);
+    if let Some(level) = level
+        && sky.size.width >= px(660.)
+    {
+        super::sleigh::cross(sky, level, frame, window, cx);
+    }
+    if height < sky.size.height + px(21.) {
+        let mut fade = bounds;
+        fade.size.height = height.min(px(21.));
+        fade.origin.y = bounds.bottom() - fade.size.height;
+        let dark = rgb(crate::ui::theme::bg_app());
+        window.paint_quad(gpui::fill(
+            fade,
+            linear_gradient(
+                180.,
+                linear_color_stop(dark.opacity(0.), 0.),
+                linear_color_stop(dark, 1.),
+            ),
+        ));
+    }
+}
+
 pub(super) fn paint(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
+    atmosphere(bounds, Some(0.59), frame, window, cx);
+}
+
+fn atmosphere(bounds: Rect, level: Option<f32>, frame: Frame, window: &mut Window, cx: &mut App) {
     let w = bounds.size.width.as_f32();
     let h = bounds.size.height.as_f32();
     let x = bounds.left().as_f32();
@@ -22,9 +57,9 @@ pub(super) fn paint(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut Ap
         window,
         cx,
     );
-    let moon = ((h - 34.) * 0.92).min(208.).min(0.28 * w);
+    let moon = level.map_or(0., |_| ((h - 34.) * 0.92).min(208.).min(0.28 * w));
     let moon_x = x + w * 0.795;
-    let moon_y = y + h * 0.59;
+    let moon_y = y + h * level.unwrap_or_default();
     if moon >= 52. {
         artwork(
             include_bytes!("moon.svg"),

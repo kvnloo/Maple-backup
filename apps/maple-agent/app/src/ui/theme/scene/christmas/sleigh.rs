@@ -1,4 +1,4 @@
-//! A rare moon crossing, only on the roomy new-task sky. Reins join the
+//! A rare moon crossing on roomy skies. Reins join the
 //! moving collars. Both pairs of hooves follow the same gallop half a beat apart.
 
 use std::f32::consts::{PI, TAU};
@@ -19,6 +19,10 @@ fn crossing(seconds: f32) -> Option<f32> {
 }
 
 pub(super) fn paint(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut App) {
+    cross(bounds, 0.59, frame, window, cx);
+}
+
+pub(super) fn cross(bounds: Rect, level: f32, frame: Frame, window: &mut Window, cx: &mut App) {
     let Some(t) = crossing(frame.seconds) else {
         return;
     };
@@ -29,7 +33,8 @@ pub(super) fn paint(bounds: Rect, frame: Frame, window: &mut Window, cx: &mut Ap
     let h = bounds.size.height.as_f32();
     let unit = (w / 2130.).min(h / 515.).min(0.48);
     let x = bounds.right().as_f32() - (w + 464. * unit) * t;
-    let y = bounds.top().as_f32() + h * (0.65 + 0.063 * (PI * (t * 2. - 1.)).sin()) - 48. * unit;
+    let y = bounds.top().as_f32() + h * (level + 0.06 + 0.063 * (PI * (t * 2. - 1.)).sin())
+        - 48. * unit;
     let at = |x0: f32, y0: f32| point(px(x + unit * x0), px(y + unit * y0));
     let phase = t * TAU * 13.;
     let positions = [

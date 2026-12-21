@@ -136,6 +136,7 @@ const SIDEBAR_RAIL_WIDTH: gpui::Pixels = px(48.);
 /// Keep the task list, theme art and Settings in separate layout bands.
 const SETTINGS_ROW_HEIGHT: gpui::Pixels = px(54.);
 const STACKED_SETTINGS_HEIGHT: gpui::Pixels = px(94.);
+const EXPANDED_SETTINGS: f32 = 0.95;
 
 /// Where the header's toolbar starts, from the window's left edge, as the
 /// sidebar goes from collapsed (0) to expanded (1). Beside traffic lights
@@ -8794,6 +8795,22 @@ impl Render for ChatScreen {
             });
         let empty = self.shows_empty_state();
         let sidebar_expansion = self.sidebar_expansion(window, cx);
+        let sidebar_width =
+            SIDEBAR_RAIL_WIDTH + (SIDEBAR_WIDTH - SIDEBAR_RAIL_WIDTH) * sidebar_expansion;
+        let pane_width = window.viewport_size().width - sidebar_width;
+        let scene = theme::scene::active(cx);
+        let gutter = scene.map_or(px(0.), |scene| scene.conversation_inset(pane_width));
+        let stage_height = scene.map_or(px(0.), |scene| {
+            scene.sidebar_height(window.viewport_size().height, empty)
+        });
+        let footer_height = if scene.is_some()
+            && sidebar_expansion <= EXPANDED_SETTINGS
+            && self.update_notice().is_some()
+        {
+            STACKED_SETTINGS_HEIGHT
+        } else {
+            SETTINGS_ROW_HEIGHT
+        };
         let rise = gpui::point(px(0.), motion::RISE);
         let composer_resize = self.composer_resize_frame(window, cx);
         let main = if empty {
@@ -8811,7 +8828,42 @@ impl Render for ChatScreen {
                 // Whatever the pointer is over, a wheel that nothing there
                 // takes scrolls the transcript.
                 .on_scroll(cx.listener(Self::scroll_transcript_from_pane))
-                .child(self.render_transcript(window, cx))
+                .when_some(scene, |pane, scene| {
+                    let list = self.list_state.clone();
+                    let rows = self.painted_rows.clone();
+                    let frame = self.composer_frame.clone();
+                    pane.relative().px(gutter).child(scene.conversation(
+                        self.scene_signal(),
+                        move |bounds| {
+                            let editor = frame.get().content;
+                            let view = list.viewport_bounds();
+                            if editor.is_empty() || view.is_empty() {
+                                return bounds;
+                            }
+                            // The first row tells us how much sky is actually
+                            // clear, even during a resize or while following a reply.
+                            let first = rows
+                                .get()
+                                .map_or(view.top(), |(_, _, into)| view.top() - into);
+                            let top = (first - px(14.)).clamp(bounds.top(), bounds.bottom());
+                            gpui::Bounds::from_corners(
+                                gpui::point(editor.left().min(view.left() - px(12.)), top),
+                                gpui::point(
+                                    editor.right().max(view.right() + px(12.)),
+                                    bounds.bottom(),
+                                ),
+                            )
+                        },
+                    ))
+                })
+                .child(
+                    self.render_transcript(window, cx)
+                        .when(gutter > px(0.), |view| {
+                            // Keep the scrollbar, context menu and wheel target at the
+                            // pane edges. Only the reading column moves inward.
+                            view.mx(-gutter).px(gutter)
+                        }),
+                )
                 .children(self.render_under_transcript(window, cx))
                 .when_some(self.current_question(), |container, question| {
                     let input = self.pending_question_input.clone();
@@ -8893,8 +8945,15 @@ impl Render for ChatScreen {
                         .children(self.render_persistence_failure(cx))
                         .child(composer::measure(
                             &self.composer_frame,
-                            |frame, bounds, _| {
+                            |frame, bounds, window| {
                                 frame.region = Some(bounds.size.height);
+                                // The editor consumes the column inside px_6.
+                                // Leave room for the focus ring and shadows.
+                                let inset = (window.rem_size() * 1.5 - px(12.)).max(px(0.));
+                                frame.content = gpui::Bounds::from_corners(
+                                    gpui::point(bounds.left() + inset, bounds.top()),
+                                    gpui::point(bounds.right() - inset, bounds.bottom()),
+                                );
                             },
                         )),
                 )
@@ -8957,7 +9016,12 @@ impl Render for ChatScreen {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(self.render_sidebar(sidebar_expansion, empty, window, cx))
+                    .child(self.render_sidebar(
+                        sidebar_expansion,
+                        stage_height + footer_height - SETTINGS_ROW_HEIGHT,
+                        window,
+                        cx,
+                    ))
                     .child(
                         div()
                             .relative()
@@ -8983,7 +9047,37 @@ impl Render for ChatScreen {
                                     .bg(gpui::rgb(theme::bg_app()))
                                     .child(main),
                             ),
-                    ),
+                    )
+                    .when_some(scene, |row, scene| {
+                        let frame = self.composer_frame.clone();
+                        row.relative().when(
+                            stage_height > px(0.) && (!empty || sidebar_expansion > 0.),
+                            |row| {
+                                row.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom(footer_height)
+                                        .h(stage_height)
+                                        .child(scene.sidebar(
+                                            empty,
+                                            self.scene_signal(),
+                                            move |area| {
+                                                let editor = frame.get().content;
+                                                if empty || editor.is_empty() {
+                                                    return sidebar_width;
+                                                }
+                                                // The stage and its companion end strictly
+                                                // before the reading column and all cards.
+                                                (editor.left() - area.left())
+                                                    .clamp(px(0.), sidebar_width + px(180.))
+                                            },
+                                        )),
+                                )
+                            },
+                        )
+                    }),
             )
             .when_some(self.lightbox.clone(), |root, image| {
                 self.drawn_pictures
@@ -9186,9 +9280,9 @@ impl ChatScreen {
 
     fn scene_signal(&self) -> theme::scene::Signal {
         use theme::scene::Signal;
-        if self.scene_covered() {
+        if !self.visible || self.scene_covered() {
             Signal::Covered
-        } else if self.is_host_unavailable() || !self.visible || self.loading_session.is_some() {
+        } else if self.is_host_unavailable() || self.loading_session.is_some() {
             Signal::Idle
         } else if self.current_question().is_some() {
             Signal::Waiting
@@ -9204,17 +9298,14 @@ impl ChatScreen {
     fn render_sidebar(
         &mut self,
         expansion: f32,
-        empty: bool,
+        reserved: gpui::Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let width = SIDEBAR_RAIL_WIDTH + (SIDEBAR_WIDTH - SIDEBAR_RAIL_WIDTH) * expansion;
-        // On a new task the scene lives in the main pane. In a conversation
-        // give it its own strip, outside the list, selection bar and Settings.
+        // The cached sidebar already leaves space for a single Settings row.
+        // Keep any additional footer and artwork outside the list and selection bar.
         let scene = theme::scene::active(cx);
-        let height = scene.map_or(px(0.), |scene| {
-            scene.sidebar_height(window.viewport_size().height, empty)
-        });
         div()
             .relative()
             .flex_none()
@@ -9237,8 +9328,23 @@ impl ChatScreen {
                         .left_0()
                         .w(SIDEBAR_WIDTH)
                         .h_full()
-                        .pb(height)
+                        .pb(reserved)
                         .opacity(expansion)
+                        .when_some(scene, |column, scene| {
+                            let list = self.sidebar.read(cx).list().clone();
+                            column.child(scene.panel(self.scene_signal(), move || {
+                                let view = list.viewport_bounds();
+                                let bottom = list
+                                    .item_count()
+                                    .checked_sub(1)
+                                    .and_then(|last| list.bounds_for_item(last))
+                                    .map_or(view.bottom(), |last| last.bottom().min(view.bottom()));
+                                gpui::Bounds::from_corners(
+                                    view.origin,
+                                    gpui::point(view.right(), bottom),
+                                )
+                            }))
+                        })
                         // Fixed bounds keep labels from wrapping as the
                         // outer column narrows; settled frames stay cached.
                         .child(embed_cached_view(
@@ -9248,43 +9354,9 @@ impl ChatScreen {
                                 .h_full()
                                 .flex_none(),
                             window.is_a11y_active(),
-                        ))
-                        .when_some(scene, |column, scene| {
-                            column.child(
-                                div()
-                                    .absolute()
-                                    .left_0()
-                                    .bottom(SETTINGS_ROW_HEIGHT)
-                                    .w_full()
-                                    .h(height)
-                                    .map(|band| {
-                                        if empty {
-                                            band.child(scene.corner())
-                                        } else {
-                                            band.child(scene.sidebar(false, self.scene_signal()))
-                                        }
-                                    }),
-                            )
-                        }),
+                        )),
                 )
             })
-            .when_some(
-                scene.filter(|_| !empty && expansion == 0.),
-                |column, scene| {
-                    column.child(
-                        div()
-                            .absolute()
-                            .bottom(if self.update_notice().is_some() {
-                                STACKED_SETTINGS_HEIGHT
-                            } else {
-                                SETTINGS_ROW_HEIGHT
-                            })
-                            .w_full()
-                            .h(SIDEBAR_RAIL_WIDTH)
-                            .child(scene.sidebar(true, self.scene_signal())),
-                    )
-                },
-            )
             .child(self.render_sidebar_settings(expansion, window, cx))
     }
 
@@ -9311,7 +9383,7 @@ impl ChatScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let expanded = expansion > 0.95;
+        let expanded = expansion > EXPANDED_SETTINGS;
         let open = self.popup.is_open(&ChatPopup::Settings);
         let notice = self.update_notice();
         let inline = expanded && notice.is_some();

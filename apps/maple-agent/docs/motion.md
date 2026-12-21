@@ -79,46 +79,59 @@ and a plain title.
 ## Theme scenes
 
 The resolved [theme](../app/src/ui/theme.rs) can carry a
-[scene](../app/src/ui/theme/scene.rs). A palette without a scene adds
-no canvas, reserved space or clock. Choosing **Christmas** opts into
-the [winter scene](../app/src/ui/theme/scene/christmas.rs). The app never
+[scene](../app/src/ui/theme/scene.rs). Palettes without one reserve no
+extra space and start no clock. Choosing **Christmas** opts into the
+[winter scene](../app/src/ui/theme/scene/christmas.rs). The app never
 switches by date.
 
-| Surface | Space the host grants | When it moves |
-|---|---|---|
-| New task | Sky above the heading and landscape below the privacy line | While the window is active and the composer leaves room |
-| Task sidebar | A strip above Settings, outside the scrollable task list | Only the companion, on pointer entry, while working or on success |
-| Collapsed sidebar | One square above Settings and any update notice | Same as the task sidebar |
-| Title bar | The spacer between controls | Still |
-| Settings and gallery | Navigation spacer and a compact preview | Still |
+| Surface | What the scene can use |
+|---|---|
+| New task | Sky above the heading, landscape below the privacy line and empty space beside the composer |
+| Conversation | Empty sky above the first visible row and margins outside the reading column |
+| Task list | Background behind the cached list, dimmed under measured rows |
+| Sidebar footer | A strip above Settings and update controls that can extend into the unused left margin of a conversation |
+| Title bar | The draggable spacer between controls |
+| Settings and gallery | A static navigation accent and a compact preview at rest |
 
-The new-task column reports its actual bounds at prepaint. The scene reads
-them at paint in the same frame, leaves 14 px clear above and below
-and masks each layer. Notices, attachments, localized text and font changes
-therefore take priority. A full-height composer removes the scene. Canvases
-add no focus targets or click handlers. The task list and composer own input.
+The host measures content during prepaint. Each layer draws through a
+mask in the same frame, so long drafts, attached files, prompts, localized
+text and font changes take priority. New Task leaves 14 px around the
+measured column. Expanding the composer clears its main scene. In chat
+the transcript, status, cards and editor share a centered column. The
+outer margin can grow by up to 52 px per side on medium widths. The
+scrollbar and the context menu still reach the window edge. On short
+windows the footer shrinks, then gives all its space back to the list.
 
-To add a built-in scene, assign it to a palette and compose its surfaces
-from ordered `Layer` values. Choose a `Region` and declare the minimum size
-at which each painter is useful. Leave unused stacks empty. A companion
-has a normalized anchor, baseline and scale within the landscape. The same
-pose can render in the rail. The gallery renders the compact stack at rest.
-Painters receive a clipped rectangle and a frame. Use bundled assets and
-GPUI primitives. Never pass messages, paths or account data into the recipe.
-There is no external theme loader or script execution.
+To add a built-in scene, assign it to a palette. Compose the surfaces
+from ordered `Layer` values. Give each layer a `Region` and a minimum
+useful size. Leave unused stacks empty. Optional styles can dress the
+New Task button, current task marker, composer rim, user messages and
+code headers. Keep existing control identity, focus, contrast, hit targets
+and keyboard behavior. Decorative canvases add no input handlers or
+accessibility nodes. Bundled SVG artwork uses GPUI's asset cache. The
+renderer needs no message text, project path, account data or network
+access. There is no external theme loader or script execution.
 
-One `SceneClock` per moving surface drives all its layers through the shared
-loop scheduler. `SCENE_DRIFT` sets the weather cycle. `COMPANION_GREETING`
-and `COMPANION_CELEBRATION` bound one-shot gestures. The chat supplies only
-idle, working, waiting or a timestamp for a visible successful turn.
-Replayed, cancelled and failed turns do not trigger a celebration.
-Hidden or inactive windows, open dialogs and Reduce motion stop the clock. Status remains
-available in the regular task UI with every scene disabled.
+An optional route moves a companion inside the granted strip. Position
+and velocity come from one time sample, including the passive hover test.
+The snowman's feet, scarf, spray and face follow that sample. Weather
+uses fixed-height tiles so an incoming line of text can cover flakes
+without restarting them. The snowman and robin share the visible turn's
+status. A successful turn triggers the star toss and answering notes.
+Background, replayed, cancelled and failed turns do not start a celebration.
 
-Run `cargo test --locked -p maple-agent-app --bin maple-agent -- scene` in
-the component shell for the layout, SVG, pose, timing and chat event tests.
-Run the `appearance_theme` tests for keyboard and pointer behavior in the
-gallery.
+One `SceneClock` per moving surface drives all its layers. The loop
+scheduler coalesces requests per view at 15 fps, or 6 fps under thermal
+pressure. `SCENE_DRIFT` sets the weather cycle. `COMPANION_GREETING` and
+`COMPANION_CELEBRATION` limit one-shot gestures. A narrow portrait needs
+no timer at rest. Hidden or inactive windows, focused menus, modal dialogs
+and **Reduce motion** pause animation. Normal task controls communicate
+status independently of the artwork.
+
+Run `cargo test --locked -p maple-agent-app --bin maple-agent -- scene`
+in the component shell for layout, artwork, poses, input, timing and
+chat event tests. Run the `appearance_theme` tests for keyboard and
+pointer behavior in the gallery.
 
 ## Where motion applies
 

@@ -7,7 +7,9 @@ mod snowman;
 mod village;
 
 use std::{
+    cell::Cell,
     hash::{Hash, Hasher},
+    rc::Rc,
     sync::Arc,
     time::Instant,
 };
@@ -27,24 +29,48 @@ pub(crate) fn active(cx: &App) -> Option<&'static Scene> {
     cx.try_global::<super::GlobalTheme>()?.active.scene
 }
 
+/// Even white artwork beneath a muted task label must leave readable ink.
+const TASK_SCRIM: f32 = 0.85;
+
 type Rect = Bounds<Pixels>;
+type ButtonFinish = fn(gpui::Stateful<gpui::Div>) -> motion::HoverBackground;
 type Painter = fn(Rect, Frame, &mut Window, &mut App);
+type Route = fn(Layout, Rect, f32) -> (Pixels, Glide);
+
+/// A gait is sampled alongside its position. The actor can lean into a
+/// turn or kick up powder without maintaining a separate animation timer.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Glide {
+    offset: f32,
+    velocity: f32,
+    phase: f32,
+}
 
 /// A theme can share, omit or replace any of these layer stacks. The compact
 /// artwork doubles as the gallery preview, always at rest in the picker.
 #[derive(Debug)]
 pub(crate) struct Scene {
     welcome: &'static [Layer],
+    conversation: &'static [Layer],
+    panel: &'static [Layer],
+    foyer: &'static [Layer],
+    stage: &'static [Layer],
     compact: &'static [Layer],
     rail: &'static [Layer],
     trim: &'static [Layer],
     corner: &'static [Layer],
+    pub(crate) new_task: Option<ButtonFinish>,
+    pub(crate) selected_task: Option<fn() -> gpui::Div>,
+    pub(crate) composer: Option<fn() -> gpui::Div>,
+    pub(crate) message: Option<fn(gpui::Div) -> gpui::Div>,
+    pub(crate) code_header: Option<fn(gpui::Div) -> gpui::Div>,
 }
 
 #[derive(Debug)]
 struct Layer {
     region: Region,
     painter: Painter,
+    route: Option<Route>,
     minimum: gpui::Size<Pixels>,
 }
 
@@ -53,6 +79,7 @@ impl Layer {
         Self {
             region,
             painter,
+            route: None,
             minimum: size(px(1.), px(1.)),
         }
     }
@@ -62,6 +89,23 @@ impl Layer {
     const fn min_size(mut self, width: f32, height: f32) -> Self {
         self.minimum = size(px(width), px(height));
         self
+    }
+
+    const fn travel(mut self, route: Route) -> Self {
+        self.route = Some(route);
+        self
+    }
+
+    fn place(&self, layout: Layout, mut bounds: Rect, seconds: f32) -> (Rect, Glide) {
+        let Some(route) = self.route else {
+            return (bounds, Glide::default());
+        };
+        let (dx, glide) = route(layout, bounds, seconds);
+        let stage = layout.bounds;
+        // Paths can cross a join between panels but never leave the strip
+        // allocated to them, even during a resize.
+        bounds.origin.x += dx.clamp(stage.left() - bounds.left(), stage.right() - bounds.right());
+        (bounds, glide)
     }
 
     fn visible(&self, layout: Layout, clip: Rect) -> Option<Rect> {
@@ -79,15 +123,18 @@ impl Layer {
 enum Region {
     Above,
     Below,
+    Left,
+    Right,
     Landscape,
     Companion { x: f32, baseline: f32, scale: f32 },
     Portrait,
+    Stage,
     Full,
 }
 
 impl Region {
     fn companion(self) -> bool {
-        matches!(self, Self::Companion { .. } | Self::Portrait)
+        matches!(self, Self::Companion { .. } | Self::Portrait | Self::Stage)
     }
 }
 
@@ -121,6 +168,7 @@ struct Frame {
     greeting: f32,
     celebration: f32,
     engagement: f32,
+    skate: Glide,
 }
 
 #[derive(Clone, Copy)]
@@ -148,7 +196,8 @@ impl Layout {
         // If the host hasn't measured it yet, keep the entire view clear.
         if b.is_empty()
             || self.content.is_some_and(|content| {
-                content.is_empty() || matches!(region, Region::Full | Region::Portrait)
+                content.is_empty()
+                    || matches!(region, Region::Full | Region::Portrait | Region::Stage)
             })
         {
             return Rect::default();
@@ -168,6 +217,29 @@ impl Layout {
         match region {
             Region::Above => Rect::new(b.origin, size(b.size.width, above)),
             Region::Below => bottom_band(below),
+            Region::Left | Region::Right => {
+                let Some(protected) = self.content else {
+                    return Rect::default();
+                };
+                let (x, width) = if matches!(region, Region::Left) {
+                    (b.left(), protected.left() - b.left())
+                } else {
+                    (
+                        protected.right().clamp(b.left(), b.right()),
+                        b.right() - protected.right(),
+                    )
+                };
+                Rect::new(
+                    point(x, b.top()),
+                    size(width.clamp(px(0.), b.size.width), b.size.height),
+                )
+            }
+            Region::Stage => {
+                let side = (b.size.height * 0.85).min(px(164.)).min(b.size.width);
+                let x = (b.size.width * 0.62 - side * 0.5).clamp(px(0.), b.size.width - side);
+                let y = b.size.height * 0.91 - side * 0.90;
+                Rect::new(point(b.left() + x, b.top() + y), size(side, side))
+            }
             Region::Landscape => {
                 let height = below.min(b.size.width / 2.6).min(px(260.));
                 bottom_band(if height >= px(28.) { height } else { px(0.) })
@@ -212,7 +284,100 @@ impl Scene {
             |_, _, _| {},
             move |bounds, _, window, cx| {
                 let layout = Layout::welcome(bounds, content());
-                paint(self.welcome, layout, Playback::Ambient(signal), window, cx);
+                paint(
+                    self.welcome,
+                    layout,
+                    Playback::Ambient("theme-welcome", signal),
+                    window,
+                    cx,
+                );
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Reserve a little of the available width on medium-sized panes.
+    /// A compact editor gets all of its horizontal space back.
+    pub(crate) fn conversation_inset(&self, pane: Pixels) -> Pixels {
+        if self.conversation.is_empty() {
+            return px(0.);
+        }
+        ((pane - px(565.)) * 0.205).clamp(px(0.), px(52.))
+    }
+
+    /// The transcript and editor share a reading column. A short transcript
+    /// grants the empty space above the first painted row as well.
+    pub(crate) fn conversation(
+        &'static self,
+        signal: Signal,
+        occupied: impl FnOnce(Rect) -> Rect + 'static,
+    ) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let layout = Layout {
+                    bounds,
+                    content: Some(occupied(bounds)),
+                };
+                paint(
+                    self.conversation,
+                    layout,
+                    Playback::Ambient("theme-conversation", signal),
+                    window,
+                    cx,
+                );
+            },
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    /// Paint behind the cached task list. Only the actual rows need a
+    /// scrim. Read their bounds after prepaint so short lists still leave
+    /// a bright open space, even when the user scrolls or applies a filter.
+    pub(crate) fn panel(
+        &'static self,
+        signal: Signal,
+        rows: impl FnOnce() -> Rect + 'static,
+    ) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                let layout = Layout {
+                    bounds,
+                    content: None,
+                };
+                paint(
+                    self.panel,
+                    layout,
+                    Playback::Ambient("theme-panel", signal),
+                    window,
+                    cx,
+                );
+                let occupied = rows().intersect(&bounds);
+                if occupied.is_empty() {
+                    return;
+                }
+                let bg = rgb(super::bg_sidebar());
+                let tint = bg.opacity(TASK_SCRIM);
+                let clear = bg.opacity(0.);
+                let fade = |start, end| {
+                    gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(start, 0.),
+                        gpui::linear_color_stop(end, 1.),
+                    )
+                };
+                window.paint_quad(fill(occupied, tint));
+                let band = |y, height| {
+                    Rect::new(point(occupied.left(), y), size(occupied.size.width, height))
+                };
+                window.paint_quad(fill(
+                    band(occupied.top() - px(12.), px(12.)),
+                    fade(clear, tint),
+                ));
+                window.paint_quad(fill(band(occupied.bottom(), px(56.)), fade(tint, clear)));
             },
         )
         .absolute()
@@ -222,22 +387,61 @@ impl Scene {
     /// Keep the task list stable when opening a conversation. On very short
     /// windows give the space back to the task list.
     pub(crate) fn sidebar_height(&self, viewport: Pixels, empty: bool) -> Pixels {
-        let layers = if empty { self.corner } else { self.compact };
-        if layers.is_empty() || viewport < px(420.) {
+        let layers = if empty { self.foyer } else { self.stage };
+        // Leave 418pt for navigation, selection and Settings. Taper the
+        // illustration before it would cost the list another complete row.
+        if layers.is_empty() || viewport < px(472.) {
             return px(0.);
         }
-        (viewport * 0.14).min(px(100.))
+        (viewport * 0.215).min(px(208.)).min(viewport - px(418.))
     }
 
-    /// The rail has just enough space for a companion. A full sidebar has
-    /// room for its surroundings as well.
-    pub(crate) fn sidebar(&'static self, rail: bool, signal: Signal) -> impl IntoElement {
-        let layers = if rail { self.rail } else { self.compact };
-        surface(layers, Playback::Reactive(signal))
+    /// A single strip may cross from the sidebar into the unused margin
+    /// beside an editor. The host locates its right edge after prepaint.
+    pub(crate) fn sidebar(
+        &'static self,
+        empty: bool,
+        signal: Signal,
+        width: impl FnOnce(Rect) -> Pixels + 'static,
+    ) -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            move |mut bounds, _, window, cx| {
+                let span = bounds.size.width.min(bounds.size.height * 3.2);
+                bounds.size.width = width(bounds).clamp(px(0.), span);
+                let portrait = !empty && bounds.size.width < px(100.);
+                let height = bounds.size.height.min(if portrait {
+                    bounds.size.width
+                } else {
+                    bounds.size.width / 1.46
+                });
+                bounds.origin.y = bounds.bottom() - height;
+                bounds.size.height = height;
+                let (layers, mode) = if empty {
+                    (self.foyer, Playback::Ambient("theme-foyer", signal))
+                } else if portrait {
+                    (self.rail, Playback::Reactive(signal))
+                } else {
+                    (self.stage, Playback::Ambient("theme-stage", signal))
+                };
+                paint(
+                    layers,
+                    Layout {
+                        bounds,
+                        content: None,
+                    },
+                    mode,
+                    window,
+                    cx,
+                );
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
-    pub(crate) fn trim(&'static self) -> impl IntoElement {
-        surface(self.trim, Playback::Still)
+    pub(crate) fn trim(&'static self, signal: Signal) -> impl IntoElement {
+        surface(self.trim, Playback::Ambient("theme-trim", signal))
     }
 
     pub(crate) fn corner(&'static self) -> impl IntoElement {
@@ -253,7 +457,7 @@ pub(crate) fn preview(scene: &'static Scene) -> impl IntoElement {
 #[derive(Clone, Copy)]
 enum Playback {
     Still,
-    Ambient(Signal),
+    Ambient(&'static str, Signal),
     Reactive(Signal),
 }
 
@@ -290,20 +494,13 @@ fn paint(layers: &[Layer], layout: Layout, mode: Playback, window: &mut Window, 
     let frame = match mode {
         Playback::Still => Frame::default(),
         _ => {
-            let actor = visible()
-                .find(|(layer, _)| layer.region.companion())
-                .map(|(_, bounds)| bounds);
-            frame(mode, actor, window, cx)
+            let actor = visible().find(|(layer, _)| layer.region.companion());
+            frame(mode, actor, layout, window, cx)
         }
     };
     for (layer, bounds) in visible() {
-        // The companion may respond beside a transcript. Its surroundings
-        // always stay still, including at the start and end of each gesture.
-        let frame = if matches!(mode, Playback::Reactive(_)) && !layer.region.companion() {
-            Frame::default()
-        } else {
-            frame
-        };
+        let (bounds, skate) = layer.place(layout, bounds, frame.seconds);
+        let frame = Frame { skate, ..frame };
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             (layer.painter)(bounds, frame, window, cx);
         });
@@ -312,6 +509,7 @@ fn paint(layers: &[Layer], layout: Layout, mode: Playback, window: &mut Window, 
 
 struct SurfaceState {
     clock: motion::SceneClock,
+    suspended: Rc<Cell<bool>>,
     _visibility: gpui::Subscription,
 }
 
@@ -321,49 +519,70 @@ impl SurfaceState {
         // redraw just because a covered window becomes visible again.
         // This observer goes away with the painted surface and its clock.
         let view = window.current_view();
+        let suspended = Rc::new(Cell::new(false));
         Self {
             clock: motion::SceneClock::new(),
-            _visibility: window.observe_window_visibility(move |_, _, cx| cx.notify(view)),
+            suspended: suspended.clone(),
+            _visibility: window.observe_window_visibility(move |visibility, _, cx| {
+                if !visibility.is_visible() {
+                    suspended.set(true);
+                }
+                cx.notify(view);
+            }),
         }
     }
 }
 
-fn frame(mode: Playback, actor: Option<Rect>, window: &mut Window, cx: &mut App) -> Frame {
+fn frame(
+    mode: Playback,
+    actor: Option<(&Layer, Rect)>,
+    stage: Layout,
+    window: &mut Window,
+    cx: &mut App,
+) -> Frame {
     let (id, signal, ambient) = match mode {
-        Playback::Ambient(signal) => ("theme-welcome", signal, true),
+        Playback::Ambient(id, signal) => (id, signal, true),
         Playback::Reactive(signal) if actor.is_some() => ("theme-companion", signal, false),
         Playback::Reactive(_) => return Frame::default(),
         Playback::Still => return Frame::default(),
     };
     let paused = motion::loops_paused(window, cx)
         || !window.is_visible()
-        || matches!(signal, Signal::Covered);
+        || matches!(signal, Signal::Covered)
+        || crate::ui::popup::has_focused_popup(window, cx);
     let mouse = window.mouse_position();
-    let hit_area = actor.map(|bounds| bounds.intersect(&window.content_mask().bounds));
-    let hovered =
-        !paused && window.is_window_hovered() && hit_area.is_some_and(|b| b.contains(&mouse));
-    let pointer = actor.filter(|_| hovered).map(|b| {
-        gpui::point(
-            2. * (mouse.x - b.center().x) / b.size.width,
-            2. * (mouse.y - b.center().y) / b.size.height,
-        )
-    });
     let now = motion::now();
-    let input = motion::SceneInput {
-        ambient,
-        hovered,
-        working: matches!(signal, Signal::Working),
-        completed: match signal {
-            Signal::Completed(at) => Some(at),
-            _ => None,
-        },
-    };
-    let time = window.with_global_id(id.into(), |id, window| {
+    let (time, hit_area, hovered, pointer) = window.with_global_id(id.into(), |id, window| {
         window.with_element_state_mut(id, |state, window| {
-            state
-                .get_or_insert_with(|| SurfaceState::new(window))
-                .clock
-                .sample(now, input, paused)
+            let surface = state.get_or_insert_with(|| SurfaceState::new(window));
+            let clock = &mut surface.clock;
+            if surface.suspended.replace(false) {
+                clock.suspend();
+            }
+            // Hit-test the pose that's about to be drawn. A moving companion
+            // should greet the pointer at its glove, not at its old anchor.
+            let actor =
+                actor.map(|(layer, b)| layer.place(stage, b, clock.seconds_at(now, paused)).0);
+            let hit_area = actor.map(|bounds| bounds.intersect(&window.content_mask().bounds));
+            let hovered = !paused
+                && window.is_window_hovered()
+                && hit_area.is_some_and(|b| b.contains(&mouse));
+            let pointer = actor.filter(|_| hovered).map(|b| {
+                gpui::point(
+                    2. * (mouse.x - b.center().x) / b.size.width,
+                    2. * (mouse.y - b.center().y) / b.size.height,
+                )
+            });
+            let input = motion::SceneInput {
+                ambient,
+                hovered,
+                working: matches!(signal, Signal::Working),
+                completed: match signal {
+                    Signal::Completed(at) => Some(at),
+                    _ => None,
+                },
+            };
+            (clock.sample(now, input, paused), hit_area, hovered, pointer)
         })
     });
     if time.moving {
@@ -391,6 +610,7 @@ fn frame(mode: Playback, actor: Option<Rect>, window: &mut Window, cx: &mut App)
         greeting: time.greeting,
         celebration: time.celebration,
         engagement: time.engagement,
+        skate: Glide::default(),
     }
 }
 
@@ -489,7 +709,7 @@ mod tests {
                 let quiet = layout.content.unwrap();
                 for layer in CHRISTMAS.welcome {
                     if let Some(band) = layer.visible(layout, bounds) {
-                        assert!(band.bottom() <= quiet.top() || band.top() >= quiet.bottom());
+                        assert!(band.intersect(&quiet).is_empty());
                         assert!(band.left() >= bounds.left() && band.right() <= bounds.right());
                     }
                 }
@@ -524,7 +744,7 @@ mod tests {
                     .all(|layer| layer.visible(layout, bounds).is_none())
             );
         }
-        let layout = Layout::welcome(bounds, rect(24., 185., 752., 215.));
+        let layout = Layout::welcome(bounds, rect(80., 185., 640., 215.));
         assert!(
             CHRISTMAS
                 .welcome
@@ -540,12 +760,101 @@ mod tests {
     }
 
     #[test]
+    fn a_task_stays_legible_even_over_a_white_flake() {
+        use super::super::{PaletteId, contrast_tests::contrast};
+        let colors = &PaletteId::Christmas.theme().colors;
+        let brightest = rgb(0xffffff).blend(rgb(colors.bg_sidebar).opacity(TASK_SCRIM));
+        let fill = u32::from(brightest) >> 8;
+        for ink in [
+            colors.text_muted,
+            colors.text_secondary,
+            colors.text_sidebar,
+        ] {
+            assert!(contrast(ink, fill) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn the_skater_reaches_both_shores_without_leaving_the_available_ice() {
+        for (layers, width, height) in [
+            (CHRISTMAS.stage, 164., 112.),
+            (CHRISTMAS.stage, 392., 189.),
+            (CHRISTMAS.stage, 480., 208.),
+            (CHRISTMAS.welcome, 490., 133.),
+            (CHRISTMAS.welcome, 1060., 260.),
+            (CHRISTMAS.welcome, 2200., 335.),
+        ] {
+            let stage = rect(35., 82., width, height);
+            let layout = Layout {
+                bounds: stage,
+                content: None,
+            };
+            let layer = layers.iter().find(|layer| layer.route.is_some()).unwrap();
+            let ice = if matches!(layer.region, Region::Stage) {
+                stage
+            } else {
+                layout.area(Region::Landscape)
+            };
+            let slot = layout.area(layer.region);
+            let mut min = stage.right();
+            let mut max = stage.left();
+            for step in 0..=360 {
+                let t = motion::SCENE_DRIFT.as_secs_f32() * step as f32 / 360.;
+                let (actor, glide) = layer.place(layout, slot, t);
+                assert!(ice.contains(&actor.center()));
+                assert!(actor.left() >= ice.left() && actor.right() <= ice.right());
+                assert!(actor.top() >= ice.top() && actor.bottom() <= ice.bottom());
+                assert!(glide.velocity.abs() <= 1.);
+                min = min.min(actor.center().x);
+                max = max.max(actor.center().x);
+            }
+            assert!(
+                max - min >= px(8.),
+                "no usable travel at {width} by {height}"
+            );
+            if width == 392. {
+                assert!(
+                    max > stage.left() + px(300.),
+                    "actual crossing into the conversation"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_transcript_keeps_its_width_on_small_screens_and_its_text_clear_at_every_size() {
+        for width in [455., 565., 600., 785., 900., 1350., 1900.] {
+            let bounds = rect(300., 36., width, 764.);
+            let inset = CHRISTMAS.conversation_inset(px(width));
+            if width <= 565. {
+                assert_eq!(inset, px(0.));
+            }
+            assert!(inset <= px(52.));
+            let margin = inset.as_f32() + 12.;
+            for y in [0., 2., 72., 118., 502.] {
+                let column = rect(300. + margin, 36. + y, width - 2. * margin, 764. - y);
+                let layout = Layout {
+                    bounds,
+                    content: Some(column),
+                };
+                for layer in CHRISTMAS.conversation {
+                    if let Some(area) = layer.visible(layout, bounds) {
+                        assert!(area.intersect(&column).is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sidebar_art_keeps_a_stable_footer_and_gives_short_lists_room() {
         for h in [340., 480., 780., 1200.] {
             let footer = CHRISTMAS.sidebar_height(px(h), false);
             assert_eq!(footer, CHRISTMAS.sidebar_height(px(h), true));
-            assert!(footer <= px(100.) && footer <= px(h * 0.14));
+            assert!(footer <= px(208.) && footer <= px(h * 0.215));
         }
         assert_eq!(CHRISTMAS.sidebar_height(px(340.), false), px(0.));
+        assert_eq!(CHRISTMAS.sidebar_height(px(480.), false), px(62.));
+        assert_eq!(CHRISTMAS.sidebar_height(px(1200.), false), px(208.));
     }
 }
