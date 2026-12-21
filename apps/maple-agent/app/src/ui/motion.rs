@@ -47,6 +47,13 @@ pub const LISTENING_BREATH: Duration = Duration::from_millis(1400);
 /// step with [`LISTENING_BREATH`] so the two never pulse together.
 pub const LISTENING_WAVE: Duration = Duration::from_millis(1130);
 
+/// An opted-in theme's companion waves once on arrival or pointer entry.
+pub const COMPANION_GREETING: Duration = Duration::from_millis(1600);
+/// Only a successful, visible turn gets this one-shot.
+pub const COMPANION_CELEBRATION: Duration = Duration::from_millis(2400);
+/// Ambient themes use a slow cycle for weather, light and parallax.
+pub const SCENE_DRIFT: Duration = Duration::from_secs(24);
+
 /// One kind of motion. Everything of that kind takes its timing from the
 /// token, so editing a token here retunes every animation that uses it.
 ///
@@ -422,6 +429,95 @@ const THROTTLED_FPS: u32 = 6;
 /// so this gate is what keeps a backgrounded Maple idle.
 pub fn loops_paused(window: &Window, cx: &App) -> bool {
     cx.reduce_motion() || !window.is_window_active()
+}
+
+/// One clock per theme surface. A turned-off or occluded scene doesn't own
+/// any tasks. The caller uses the same scheduler as other looping effects.
+pub(crate) struct SceneClock {
+    previous: Option<Instant>,
+    elapsed: Duration,
+    greeting: Option<Instant>,
+    hovered: bool,
+    engagement: Tween,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SceneInput {
+    pub ambient: bool,
+    pub hovered: bool,
+    pub working: bool,
+    pub completed: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct SceneTime {
+    pub seconds: f32,
+    pub moving: bool,
+    pub greeting: f32,
+    pub celebration: f32,
+    pub engagement: f32,
+}
+
+impl SceneClock {
+    pub fn new() -> Self {
+        Self {
+            previous: None,
+            elapsed: Duration::ZERO,
+            greeting: None,
+            hovered: false,
+            engagement: Tween::new(0.),
+        }
+    }
+
+    pub fn sample(&mut self, now: Instant, input: SceneInput, paused: bool) -> SceneTime {
+        // A window can be laid out before it becomes active. Begin the
+        // welcome wave on its first visible frame, never under a dialog.
+        let arriving = input.ambient && self.previous.is_none() && self.elapsed.is_zero();
+        if arriving || (input.hovered && !self.hovered) {
+            self.greeting = Some(now);
+        }
+        self.hovered = input.hovered;
+        let (engagement, settling) =
+            self.engagement
+                .step(f32::from(input.working), PANEL, now, paused);
+        if paused {
+            self.greeting = None;
+            self.previous = None;
+            return SceneTime {
+                seconds: self.elapsed.as_secs_f32(),
+                engagement,
+                ..Default::default()
+            };
+        }
+        let progress = |start: Instant, duration: Duration| {
+            let age = now.saturating_duration_since(start);
+            (age < duration).then(|| age.as_secs_f32() / duration.as_secs_f32())
+        };
+        let greeting = self.greeting.and_then(|t| progress(t, COMPANION_GREETING));
+        let celebration = input
+            .completed
+            .and_then(|t| progress(t, COMPANION_CELEBRATION));
+        let moving = input.ambient
+            || input.working
+            || settling
+            || greeting.is_some()
+            || celebration.is_some();
+        if moving {
+            if let Some(previous) = self.previous.replace(now) {
+                self.elapsed += now.saturating_duration_since(previous);
+            }
+        } else {
+            self.previous = None;
+            self.elapsed = Duration::ZERO;
+        }
+        SceneTime {
+            seconds: self.elapsed.as_secs_f32(),
+            moving,
+            greeting: greeting.unwrap_or_default(),
+            celebration: celebration.unwrap_or_default(),
+            engagement,
+        }
+    }
 }
 
 /// Ask for one repaint of the view being rendered after a loop interval,
@@ -1450,6 +1546,157 @@ impl<E: IntoElement + Styled + 'static> Element for Swap<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod scene_tests {
+    use super::*;
+
+    #[gpui::test]
+    fn only_visible_motion_keeps_the_real_scene_timer_armed(cx: &mut gpui::TestAppContext) {
+        use crate::ui::theme::{PaletteId, scene::Signal};
+        use gpui::{Context, Render, div};
+
+        enum Surface {
+            Welcome,
+            Covered,
+            FullComposer,
+            Working,
+            Idle,
+        }
+        impl Render for Surface {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let host = div().size_full().relative();
+                let scene = PaletteId::Christmas.theme().scene.unwrap();
+                match self {
+                    Self::Welcome | Self::FullComposer | Self::Covered => {
+                        let full = matches!(self, Self::FullComposer);
+                        let signal = if matches!(self, Self::Covered) {
+                            Signal::Covered
+                        } else {
+                            Signal::Idle
+                        };
+                        host.child(scene.welcome(signal, move || {
+                            let (top, height) = if full { (0., 500.) } else { (150., 200.) };
+                            Bounds::new(
+                                gpui::point(px(50.), px(top)),
+                                gpui::size(px(700.), px(height)),
+                            )
+                        }))
+                    }
+                    Self::Working => host.child(scene.sidebar(false, Signal::Working)),
+                    Self::Idle => host.child(scene.sidebar(false, Signal::Idle)),
+                }
+            }
+        }
+        cx.update(|cx| cx.set_reduce_motion(false));
+        let (host, cx) = cx.add_window_view(|_, _| Surface::Welcome);
+        cx.simulate_resize(gpui::size(px(800.), px(500.)));
+        let pending = || FRAME_PENDING.with(|all| all.borrow().contains(&host.entity_id()));
+        let drain = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(220));
+            cx.run_until_parked();
+        };
+        cx.update(|w, _| w.activate_window());
+        drain(cx);
+        assert!(pending());
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        drain(cx);
+        assert!(!pending());
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        drain(cx);
+        assert!(pending());
+        cx.deactivate_window();
+        drain(cx);
+        assert!(!pending(), "a previously armed frame must be the last one");
+        cx.update(|w, _| w.activate_window());
+        for (surface, active) in [
+            (Surface::Covered, false),
+            (Surface::FullComposer, false),
+            (Surface::Idle, false),
+            (Surface::Working, true),
+        ] {
+            host.update(cx, |this, cx| {
+                *this = surface;
+                cx.notify();
+            });
+            drain(cx);
+            assert_eq!(pending(), active);
+        }
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        drain(cx);
+        assert!(!pending());
+    }
+
+    #[test]
+    fn a_companion_sleeps_until_pointer_entry_and_greets_only_once() {
+        let start = Instant::now();
+        let idle = SceneInput::default();
+        let hover = SceneInput {
+            hovered: true,
+            ..idle
+        };
+        let mut clock = SceneClock::new();
+        assert!(!clock.sample(start, idle, false).moving);
+        let enter = start + Duration::from_secs(70);
+        assert!(clock.sample(enter, hover, false).moving);
+        let middle = clock.sample(enter + COMPANION_GREETING / 2, hover, false);
+        assert_eq!(middle.greeting, 0.5);
+        assert!(middle.seconds < 1.);
+        let end = enter + COMPANION_GREETING;
+        assert!(!clock.sample(end, hover, false).moving);
+        assert!(!clock.sample(end + PANEL.duration, hover, false).moving);
+        assert!(!clock.sample(end + PANEL.duration, idle, false).moving);
+        assert!(clock.sample(end + PANEL.duration, hover, false).moving);
+    }
+
+    #[test]
+    fn backgrounding_freezes_the_weather_without_catching_up_or_replaying_a_wave() {
+        let start = Instant::now();
+        let input = SceneInput {
+            ambient: true,
+            ..Default::default()
+        };
+        let mut clock = SceneClock::new();
+        assert!(!clock.sample(start, input, true).moving);
+        assert!(clock.sample(start, input, false).moving);
+        let active = clock.sample(start + COMPANION_GREETING / 2, input, false);
+        assert_eq!(active.greeting, 0.5);
+        let paused = clock.sample(start + COMPANION_GREETING, input, true);
+        assert!(!paused.moving);
+        assert_eq!(paused.seconds, active.seconds);
+        let resumed = clock.sample(start + Duration::from_secs(600), input, false);
+        assert!(resumed.moving);
+        assert_eq!(resumed.greeting, 0.);
+        assert_eq!(resumed.seconds, active.seconds);
+    }
+
+    #[test]
+    fn completion_settles_and_reduced_motion_keeps_only_the_working_pose() {
+        let start = Instant::now();
+        let working = SceneInput {
+            working: true,
+            ..Default::default()
+        };
+        let mut clock = SceneClock::new();
+        let paused = clock.sample(start, working, true);
+        assert!(!paused.moving);
+        assert_eq!(paused.engagement, 1.);
+        assert!(clock.sample(start, working, false).moving);
+        let at = start + Duration::from_secs(4);
+        let done = SceneInput {
+            completed: Some(at),
+            ..Default::default()
+        };
+        assert!(clock.sample(at, done, false).moving);
+        let peak = clock.sample(at + COMPANION_CELEBRATION / 2, done, false);
+        assert_eq!(peak.celebration, 0.5);
+        assert_eq!(peak.engagement, 0.);
+        let rest = clock.sample(at + COMPANION_CELEBRATION, done, false);
+        assert!(!rest.moving);
+        assert_eq!(rest.celebration, 0.);
     }
 }
 

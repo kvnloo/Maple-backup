@@ -1469,6 +1469,102 @@ mod state_tests {
         (chat, cx)
     }
 
+    fn christmas_scene(cx: &mut gpui::App) {
+        // This fixture owns only its app. Leave process-wide color atomics
+        // alone while unrelated rendering tests run on other threads.
+        cx.set_global(theme::GlobalTheme {
+            active: Arc::new(theme::PaletteId::Christmas.theme().clone()),
+            preference: theme::Preference::Christmas,
+        });
+    }
+
+    #[gpui::test]
+    fn theme_scene_respects_composer_layout_input_and_resize(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (chat, cx) = chat_window(cx, |this, _| this.selected_session = None);
+        let original = cx.debug_bounds("composer-box").unwrap();
+        cx.update(|_, cx| {
+            christmas_scene(cx);
+            chat.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("composer-box").unwrap(), original);
+        for (w, h) in [(1200., 800.), (900., 560.)] {
+            cx.simulate_resize(gpui::size(px(w), px(h)));
+            cx.run_until_parked();
+            let bounds = cx.debug_bounds("composer-box").unwrap();
+            let quiet = chat.read_with(cx, |this, _| this.composer_frame.get().content);
+            assert!(quiet.top() < bounds.top() && quiet.bottom() > bounds.bottom());
+            assert!(quiet.left() <= bounds.left() && quiet.right() >= bounds.right());
+        }
+        let editor = cx.debug_bounds("composer-box").unwrap();
+        cx.simulate_click(editor.center(), gpui::Modifiers::default());
+        cx.simulate_input("snow");
+        cx.run_until_parked();
+        chat.read_with(cx, |this, cx| {
+            assert_eq!(this.composer.as_ref().unwrap().read(cx).text_ref(), "snow");
+        });
+    }
+
+    #[gpui::test]
+    fn theme_scene_follows_only_the_live_foreground_run(cx: &mut TestAppContext) {
+        use crate::ui::theme::scene::Signal;
+        use maple_agent::agent::{
+            AgentRunEvent::{Finished, Started},
+            AgentRunTerminal::{Cancelled, Completed, Failed},
+        };
+
+        let chat = screen(cx);
+        chat.update(cx, |this, cx| {
+            christmas_scene(cx);
+            cx.set_reduce_motion(false);
+            this.window_active = true;
+            this.visible = true;
+            this.handle_run_event("s1", "run", Started, cx);
+            assert!(matches!(this.scene_signal(), Signal::Working));
+            this.host_recovery.unavailable = true;
+            assert!(matches!(this.scene_signal(), Signal::Idle));
+            this.host_recovery.unavailable = false;
+            this.handle_run_event("s1", "stale", Finished(Completed), cx);
+            this.handle_run_event("s2", "other", Started, cx);
+            this.handle_run_event("s2", "other", Finished(Completed), cx);
+            assert!(this.scene_completion.is_none());
+            this.handle_service_event(permission_event("allow", Some("foreground-call")), cx);
+            assert!(matches!(this.scene_signal(), Signal::Waiting));
+            this.handle_run_event("s1", "run", Finished(Completed), cx);
+            assert!(matches!(this.scene_signal(), Signal::Completed(_)));
+            let at = this.scene_completion;
+            this.handle_run_event("s1", "run", Finished(Completed), cx);
+            assert_eq!(
+                at, this.scene_completion,
+                "a duplicate must not restart the gesture"
+            );
+            for (run, terminal) in [("fail", Failed), ("stop", Cancelled)] {
+                this.handle_run_event("s1", run, Started, cx);
+                assert!(this.scene_completion.is_none());
+                this.handle_run_event("s1", run, Finished(terminal), cx);
+                assert!(matches!(this.scene_signal(), Signal::Idle));
+            }
+            this.handle_run_event("s1", "buffered", Started, cx);
+            this.replay_after_reconnect(
+                vec![AgentServiceEvent::Run {
+                    session_id: "s1".into(),
+                    run_id: "buffered".into(),
+                    event: Finished(Completed),
+                }],
+                cx,
+            );
+            assert!(this.scene_completion.is_none());
+            for (run, active, reduced) in [("away", false, false), ("reduced", true, true)] {
+                this.window_active = active;
+                cx.set_reduce_motion(reduced);
+                this.handle_run_event("s1", run, Started, cx);
+                this.handle_run_event("s1", run, Finished(Completed), cx);
+                assert!(this.scene_completion.is_none());
+            }
+        });
+    }
+
     /// The sidebar asks for its saved order as it is built, and the fixture's
     /// backend refuses on a real thread. A late refusal raised a notice that
     /// moved the layout under tests that had already measured it.

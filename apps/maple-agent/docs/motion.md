@@ -1,14 +1,14 @@
 # Motion
 
-Maple Work moves only to explain a change: where something came from, what
-state it is in now, or that the app heard the user. Motion never stands
-between the user and the next action. This page records the shared decisions;
-`app/src/ui/motion.rs` implements them.
+Maple Work uses motion to show where something came from, what state it is
+in or how the app responded to input. A theme can also animate artwork in
+space reserved for it. Motion never stands between the user and the next
+action. The shared primitives live in `app/src/ui/motion.rs`.
 
 ## Rules
 
-- **Purpose first.** Each motion shows feedback, a change of state, or where
-  something went. If removing it loses nothing, remove it.
+- **Purpose first.** Interface motion shows feedback, a change of state or
+  where something went. Decorative motion is opt-in through a theme.
 - **Never delay input.** Content is clickable and typeable the moment it is
   drawn. Sends, keyboard shortcuts, Escape and Stop act on the frame they
   arrive; nothing waits for an animation to finish. The composer is where
@@ -35,7 +35,7 @@ between the user and the next action. This page records the shared decisions;
 - **No bounce, no stagger.** Springs are damped so that they do not
   overshoot from rest, and no curve is elastic; items that arrive together
   appear together.
-- **Reduced motion.** Settings → General → Reduce motion settles every
+- **Reduced motion.** Settings → Appearance → Reduce motion settles every
   transition at its end state on the next frame and holds looping
   indicators still. Every primitive in `motion.rs` honors it; new motion
   must use those primitives rather than reading time itself.
@@ -75,6 +75,50 @@ Looping indicators (spinners, a running turn's line, a running task's
 breathing dot and title shine) use the shared 15 fps `ticker` clock and
 pause in background windows and under reduced motion, resting on a full dot
 and a plain title.
+
+## Theme scenes
+
+The resolved [theme](../app/src/ui/theme.rs) can carry a
+[scene](../app/src/ui/theme/scene.rs). A palette without a scene adds
+no canvas, reserved space or clock. Choosing **Christmas** opts into
+the [winter scene](../app/src/ui/theme/scene/christmas.rs). The app never
+switches by date.
+
+| Surface | Space the host grants | When it moves |
+|---|---|---|
+| New task | Sky above the heading and landscape below the privacy line | While the window is active and the composer leaves room |
+| Task sidebar | A strip above Settings, outside the scrollable task list | Only the companion, on pointer entry, while working or on success |
+| Collapsed sidebar | One square above Settings and any update notice | Same as the task sidebar |
+| Title bar | The spacer between controls | Still |
+| Settings and gallery | Navigation spacer and a compact preview | Still |
+
+The new-task column reports its actual bounds at prepaint. The scene reads
+them at paint in the same frame, leaves 14 px clear above and below
+and masks each layer. Notices, attachments, localized text and font changes
+therefore take priority. A full-height composer removes the scene. Canvases
+add no focus targets or click handlers. The task list and composer own input.
+
+To add a built-in scene, assign it to a palette and compose its surfaces
+from ordered `Layer` values. Choose a `Region` and declare the minimum size
+at which each painter is useful. Leave unused stacks empty. A companion
+has a normalized anchor, baseline and scale within the landscape. The same
+pose can render in the rail. The gallery renders the compact stack at rest.
+Painters receive a clipped rectangle and a frame. Use bundled assets and
+GPUI primitives. Never pass messages, paths or account data into the recipe.
+There is no external theme loader or script execution.
+
+One `SceneClock` per moving surface drives all its layers through the shared
+loop scheduler. `SCENE_DRIFT` sets the weather cycle. `COMPANION_GREETING`
+and `COMPANION_CELEBRATION` bound one-shot gestures. The chat supplies only
+idle, working, waiting or a timestamp for a visible successful turn.
+Replayed, cancelled and failed turns do not trigger a celebration.
+Hidden or inactive windows, open dialogs and Reduce motion stop the clock. Status remains
+available in the regular task UI with every scene disabled.
+
+Run `cargo test --locked -p maple-agent-app --bin maple-agent -- scene` in
+the component shell for the layout, SVG, pose, timing and chat event tests.
+Run the `appearance_theme` tests for keyboard and pointer behavior in the
+gallery.
 
 ## Where motion applies
 

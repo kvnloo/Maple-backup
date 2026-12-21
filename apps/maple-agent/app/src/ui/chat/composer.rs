@@ -155,6 +155,9 @@ pub(super) const EMPTY_PANE_PADDING_REMS: f32 = 1.5;
 /// as each frame is laid out so the next one can start from the screen.
 #[derive(Clone, Copy, Default)]
 pub(super) struct ComposerFrame {
+    /// Whole new-task column, including the heading, privacy note and notices.
+    /// Decorations must stay outside these bounds, even while resizing.
+    pub(super) content: gpui::Bounds<gpui::Pixels>,
     /// The composer region: cards, composer box, palette, padding.
     pub(super) region: Option<gpui::Pixels>,
     /// The strip's outer available width; fit tier is computed in one frame
@@ -194,6 +197,7 @@ impl ChatScreen {
     pub(super) fn render_header(
         &self,
         sidebar_expansion: f32,
+        empty: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
@@ -305,7 +309,14 @@ impl ChatScreen {
                     |slot| slot.child(spinner("navigation-loading", px(14.), theme::text_muted())),
                 ),
         )
-        .child(div().flex_1())
+        .child(div().flex_1().when_some(
+            theme::scene::active(cx).filter(|_| !empty),
+            |slot, scene| {
+                // The animated inset already clears the toolbar and spinner.
+                // This canvas stays inside the draggable spacer, with no hitbox.
+                slot.relative().h_full().child(scene.trim())
+            },
+        ))
         .when_some(self.host_reconnect_status(), |row, status| {
             row.child(
                 // The padding is hover room: the tooltip is how to find out

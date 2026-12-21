@@ -179,8 +179,8 @@ agent runtime; its desktop Agent page points users to Maple Work.
   the position they return to when unpinned. Sidebar menus open toward the
   main pane so the list stays visible. Tasks also support rename, archive,
   and restore. Unknown or malformed View preferences fall back to defaults.
-- Settings: General (appearance, tool call details, desktop notifications,
-  tool call summaries, composer Vim, application Vim, the speech voice
+- Settings: Appearance (theme, motion, fonts, tool details and summaries),
+  General (language, desktop notifications, composer Vim, application Vim, the speech voice
   and speed, and the `maple-agent` command), Keyboard Shortcuts, Additional instructions, Integrations
   (detected built-ins and custom MCP servers), Tools (which of Maple's tools
   tasks offer the model, with one Web switch for `web_search` and `open_url`;
@@ -189,7 +189,11 @@ agent runtime; its desktop Agent page points users to Maple Work.
   usage history from the billing API), and About. Usage charts name the five
   most-used models for the selected range and metric; the per-model table lists
   every model that ran.
-- Dark and light themes; the default follows the system.
+- The default theme follows the system. In **Settings → Appearance → Change
+  theme**, choose **Christmas** for a snowy village and a snowman who keeps
+  you company as you work. Hover over him to say hello. **Reduce motion**
+  keeps the artwork still. See [theme scenes](docs/motion.md#theme-scenes)
+  for the layout and animation rules.
   On Linux, the protected GUI starts a portal-only child of the same executable
   (`--internal-theme-watch`). The child receives only desktop-bus environment,
   never opens Maple state, disables core dumps, and exits when its parent pipe

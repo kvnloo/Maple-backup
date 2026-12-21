@@ -238,7 +238,7 @@ pub struct AppSettings {
     /// UI language override; None follows the operating system.
     #[serde(default, deserialize_with = "view_preference_or_default")]
     pub locale: Option<String>,
-    /// Color theme: "system", "dark", or "light".
+    /// Stable theme ID, or "system" to follow the operating system.
     #[serde(default = "default_theme")]
     pub theme: String,
     /// Chat reading face: "system", "manrope", "geist", or "serif".

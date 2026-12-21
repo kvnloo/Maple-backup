@@ -928,8 +928,9 @@ fn stepped_index(current: Option<usize>, len: usize, direction: isize, count: us
 
 #[cfg(test)]
 mod tests {
-    use super::super::{SettingsClosed, option_id};
+    use super::super::{REDUCE_MOTION_INDEX, SettingsClosed, THEME_TOGGLE_INDEX, option_id};
     use super::*;
+    use crate::ui::theme::{ActiveTheme as _, Preference};
     use gpui::{AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window, div, px};
 
     #[test]
@@ -2554,11 +2555,12 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Collapsed by default: the compact toggle renders without expanding all 12 cards.
+        // Collapsed by default: the compact toggle renders without expanding the gallery.
         settings.update(cx, |this, _| {
             assert!(!this.theme_picker_open);
         });
         assert!(cx.debug_bounds("setting-appearance-dracula").is_none());
+        assert!(cx.debug_bounds("setting-appearance-christmas").is_none());
         let toggle = cx
             .debug_bounds("setting-appearance-toggle")
             .expect("Theme picker toggle renders");
@@ -2578,15 +2580,43 @@ mod tests {
             assert_eq!(this.theme, crate::ui::theme::Preference::Dracula);
         });
 
+        let scene = cx
+            .debug_bounds("setting-appearance-christmas")
+            .expect("scene preview");
+        // The artwork is part of the same radio button, even away from the name.
+        let mut picture = scene.center();
+        picture.x = scene.right() - px(32.);
+        cx.simulate_click(picture, gpui::Modifiers::default());
+        cx.run_until_parked();
+        settings.update(cx, |this, cx| {
+            assert_eq!(this.settings.theme, "christmas");
+            assert_eq!(this.theme, Preference::Christmas);
+            assert!(cx.theme().scene.is_some());
+        });
+
         cx.update(|window, app| {
             settings.update(app, |this, cx| {
                 this.application_vim.region = SettingsRegion::Pane;
                 this.application_vim.target = Some(SettingsTarget::Appearance(
-                    AppearanceTarget::Theme(crate::ui::theme::Preference::Light),
+                    AppearanceTarget::Theme(Preference::Light),
                 ));
                 this.execute_application_vim(SettingsApplicationCommand::Activate, window, cx);
                 assert_eq!(this.settings.theme, "light");
-                assert_eq!(this.theme, crate::ui::theme::Preference::Light);
+                assert_eq!(this.theme, Preference::Light);
+                assert!(cx.theme().scene.is_none());
+                this.application_vim.target = Some(SettingsTarget::Appearance(
+                    AppearanceTarget::Theme(Preference::Gilded),
+                ));
+                this.execute_application_vim(SettingsApplicationCommand::Next, window, cx);
+                this.execute_application_vim(SettingsApplicationCommand::Activate, window, cx);
+                assert_eq!(this.theme, Preference::Christmas);
+                this.execute_application_vim(SettingsApplicationCommand::Next, window, cx);
+                assert_eq!(
+                    this.application_vim.target,
+                    Some(SettingsTarget::Appearance(AppearanceTarget::ReduceMotion))
+                );
+                this.choose_theme(Preference::System, cx);
+                assert!(cx.theme().scene.is_none());
             });
         });
         crate::settings::discard_decrypted_cache();
@@ -2613,6 +2643,8 @@ mod tests {
     /// into view.
     #[gpui::test]
     fn appearance_theme_cards_are_keyboard_tab_stops(cx: &mut TestAppContext) {
+        use crate::ui::motion;
+
         let _guard = crate::settings::SETTINGS_IO_LOCK.lock();
         crate::settings::install_test_settings(crate::settings::AppSettings::default());
         let (settings, cx) = dropdown_window(cx, false);
@@ -2625,7 +2657,7 @@ mod tests {
         // Focus the toggle and press+release Enter: opens ONCE and stays open.
         cx.update(|window, app| {
             settings.update(app, |this, cx| {
-                window.focus(&this.theme_toggle_focus, cx);
+                window.focus(&this.theme_focus[THEME_TOGGLE_INDEX], cx);
             });
         });
         cx.run_until_parked();
@@ -2661,15 +2693,17 @@ mod tests {
             assert!(!this.theme_picker_open);
         });
         let toggle_focused = cx.update(|window, app| {
-            settings.read_with(app, |this, _| this.theme_toggle_focus.is_focused(window))
+            settings.read_with(app, |this, _| {
+                this.theme_focus[THEME_TOGGLE_INDEX].is_focused(window)
+            })
         });
         assert!(
             toggle_focused,
             "Escape from a theme card returns focus to the toggle"
         );
 
-        // In a shorter supported viewport (900x480), Tabbing to the bottom row
-        // (Gilded) scrolls the pane so the focused card enters view.
+        // Tabbing through the last compact card, the panorama and the motion
+        // switch reveals each control in a short supported viewport (900x480).
         struct SizedHost {
             settings: Entity<SettingsScreen>,
             width: gpui::Pixels,
@@ -2706,36 +2740,116 @@ mod tests {
         short_cx.run_until_parked();
         short_cx.update(|window, app| {
             short_settings.update(app, |this, cx| {
-                window.focus(&this.theme_toggle_focus, cx);
+                window.focus(&this.theme_focus[THEME_TOGGLE_INDEX], cx);
             });
         });
         short_cx.run_until_parked();
         press_and_release("enter", short_cx);
-        for _ in 0..12 {
+        for _ in 0..=Preference::Gilded as usize {
             short_cx.simulate_keystrokes("tab");
             short_cx.run_until_parked();
         }
-        let (scrolled_y, viewport, gilded_bounds, gilded_focused) =
-            short_cx.update(|window, app| {
+        let assert_visible = |index: usize, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, app| {
                 short_settings.read_with(app, |this, _| {
-                    (
-                        this.pane_scroll.offset().y,
-                        this.pane_scroll.bounds(),
-                        this.theme_card_bounds.borrow()[11],
-                        this.theme_card_focus[11].is_focused(window),
-                    )
+                    let viewport = this.pane_scroll.bounds();
+                    let bounds = this.theme_bounds.borrow()[index].expect("control bounds");
+                    assert!(
+                        this.theme_focus[index].is_focused(window),
+                        "control {index} should hold focus"
+                    );
+                    assert!(
+                        bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom(),
+                        "control {index} ({bounds:?}) must be fully visible inside {viewport:?}"
+                    );
                 })
             });
-        assert!(gilded_focused, "Gilded should hold keyboard focus");
-        assert!(
-            scrolled_y < px(0.),
-            "Tabbing to Gilded at 900x480 scrolls the Settings pane (offset={scrolled_y:?}, viewport={viewport:?}, card={gilded_bounds:?})"
-        );
-        let gilded_bounds = gilded_bounds.expect("Gilded card bounds recorded");
-        assert!(
-            gilded_bounds.bottom() <= viewport.bottom(),
-            "Gilded ({gilded_bounds:?}) is revealed inside viewport ({viewport:?})"
-        );
+        };
+        short_settings.update(short_cx, |this, _| {
+            assert!(
+                this.pane_scroll.offset().y < px(0.),
+                "Tab scrolls a short pane"
+            );
+        });
+        assert_visible(Preference::Gilded as usize + 1, short_cx);
+        short_cx.simulate_keystrokes("tab");
+        short_cx.run_until_parked();
+        assert_visible(Preference::Christmas as usize + 1, short_cx);
+        press_and_release("enter", short_cx);
+        short_settings.update(short_cx, |this, _| {
+            assert_eq!(this.settings.theme, "christmas");
+        });
+        short_cx.simulate_keystrokes("tab");
+        short_cx.run_until_parked();
+        assert_visible(REDUCE_MOTION_INDEX, short_cx);
+        press_and_release("space", short_cx);
+        short_settings.update(short_cx, |this, cx| {
+            assert!(this.settings.reduce_motion && cx.reduce_motion());
+        });
+        press_and_release("enter", short_cx);
+        short_settings.update(short_cx, |this, cx| {
+            assert!(!this.settings.reduce_motion && !cx.reduce_motion());
+        });
+        // With motion on, Escape then Tab before the fold can advance must
+        // reach the switch, not an invisible card in the closing gallery.
+        let start = motion::now();
+        motion::set_test_now(Some(start));
+        short_cx.simulate_keystrokes("shift-tab");
+        assert_visible(Preference::Christmas as usize + 1, short_cx);
+        short_cx.simulate_keystrokes("escape");
+        assert_visible(THEME_TOGGLE_INDEX, short_cx);
+        short_cx.simulate_keystrokes("tab");
+        assert_visible(REDUCE_MOTION_INDEX, short_cx);
+        motion::set_test_now(Some(start + motion::PANEL.settle));
+        short_cx.update(|window, cx| window.simulate_next_frame(cx));
+        short_cx.run_until_parked();
+        motion::set_test_now(None);
+        assert_visible(REDUCE_MOTION_INDEX, short_cx);
+        press_and_release("space", short_cx);
+        short_settings.update(short_cx, |this, cx| {
+            assert!(this.settings.reduce_motion && cx.reduce_motion());
+            assert_eq!(this.settings.theme, "christmas");
+            this.choose_theme(Preference::System, cx);
+            assert!(cx.theme().scene.is_none());
+        });
+        crate::settings::discard_decrypted_cache();
+    }
+
+    #[gpui::test]
+    fn appearance_theme_pointer_fold_retires_the_controls_immediately(cx: &mut TestAppContext) {
+        use crate::ui::motion;
+
+        let _guard = crate::settings::SETTINGS_IO_LOCK.lock();
+        crate::settings::install_test_settings(crate::settings::AppSettings::default());
+        let (settings, cx) = dropdown_window(cx, false);
+        cx.update(|_, app| app.set_reduce_motion(true));
+        settings.update(cx, |this, cx| {
+            this.select_section(Section::Appearance, cx);
+            this.toggle_theme_picker(cx);
+        });
+        cx.run_until_parked();
+        let toggle = cx.debug_bounds("setting-appearance-toggle").unwrap();
+        let card = cx.debug_bounds("setting-appearance-dracula").unwrap();
+        let switch = cx.debug_bounds("setting-reduce-motion").unwrap();
+        let start = motion::now();
+        motion::set_test_now(Some(start));
+        cx.update(|_, app| app.set_reduce_motion(false));
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("setting-reduce-motion").unwrap(), switch);
+        assert!(cx.debug_bounds("setting-appearance-dracula").is_none());
+        cx.simulate_click(card.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        settings.update(cx, |this, _| {
+            assert!(!this.theme_picker_open);
+            assert_eq!(this.theme, Preference::System);
+        });
+        motion::set_test_now(Some(start + motion::PANEL.duration / 3));
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        motion::set_test_now(None);
+        let moving = cx.debug_bounds("setting-reduce-motion").unwrap();
+        assert!(moving.top() < switch.top() && moving.top() > card.top());
         crate::settings::discard_decrypted_cache();
     }
 
@@ -2795,6 +2909,15 @@ mod tests {
             gilded.right() <= window_right,
             "4th column Gilded ({:?}) stays within 640px viewport",
             gilded.right()
+        );
+
+        let scene = cx
+            .debug_bounds("setting-appearance-christmas")
+            .expect("scene card renders");
+        assert!(scene.right() <= window_right && scene.left() >= px(0.));
+        assert!(
+            scene.size.width > 3. * gilded.size.width,
+            "a scene spans the row"
         );
 
         // Collapsing while Vim targets a hidden card reconciles back to ThemeToggle.
@@ -2909,6 +3032,8 @@ mod tests {
             ("mcp", Section::Integrations),
             ("acp", Section::Api),
             ("theme", Section::Appearance),
+            ("christmas", Section::Appearance),
+            ("snowman", Section::Appearance),
         ] {
             settings.update(cx, |this, cx| {
                 this.sidebar_filter

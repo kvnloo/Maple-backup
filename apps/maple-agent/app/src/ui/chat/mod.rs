@@ -133,6 +133,9 @@ struct QueueEdit {
 pub(crate) const SIDEBAR_WIDTH: gpui::Pixels = px(300.);
 /// Width of the rail that stands in for the sidebar while it is collapsed.
 const SIDEBAR_RAIL_WIDTH: gpui::Pixels = px(48.);
+/// Keep the task list, theme art and Settings in separate layout bands.
+const SETTINGS_ROW_HEIGHT: gpui::Pixels = px(54.);
+const STACKED_SETTINGS_HEIGHT: gpui::Pixels = px(94.);
 
 /// Where the header's toolbar starts, from the window's left edge, as the
 /// sidebar goes from collapsed (0) to expanded (1). Beside traffic lights
@@ -535,6 +538,8 @@ pub struct ChatScreen {
     pages: paging::TranscriptPages,
     /// Active run per session id, kept across selection changes.
     active_runs: HashMap<String, String>,
+    /// Cue for a scene on this task only. Snapshot installs never synthesize it.
+    scene_completion: Option<std::time::Instant>,
     /// Sessions currently compacting (manual `/compact` or mid-run auto-compaction).
     compacting_sessions: HashSet<String>,
     /// Uniform client-side versioned settings reducer (Strict CAS + conditional retirement).
@@ -1679,6 +1684,7 @@ impl ChatScreen {
             local_error_text: HashMap::new(),
             pages: paging::TranscriptPages::default(),
             active_runs: HashMap::new(),
+            scene_completion: None,
             compacting_sessions: HashSet::new(),
             settings_store: settings_state::SettingsStore::new(),
             recovery: recovery::RecoverySupervisor::new(std::time::Instant::now(), peer_seed),
@@ -3971,6 +3977,7 @@ impl ChatScreen {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<String> {
+        self.scene_completion = None;
         self.pages.reset_for_navigation();
         if self.first_send_waiting_for_mcp {
             self.withdraw_first_send(cx);
@@ -6434,6 +6441,7 @@ impl ChatScreen {
         // Sending closes any open menu.
         self.popup.close(cx);
         if self.is_selected(&session_id) {
+            self.scene_completion = None;
             self.list_state.scroll_to_end();
             if !run_active {
                 self.awaiting_first_token = true;
@@ -7701,6 +7709,7 @@ impl ChatScreen {
     fn replay_after_reconnect(&mut self, events: Vec<AgentServiceEvent>, cx: &mut Context<Self>) {
         self.row_motion.set_quiet(true);
         self.handle_service_events(events, cx);
+        self.scene_completion = None;
         self.row_motion.set_quiet(false);
     }
 
@@ -8409,6 +8418,7 @@ impl ChatScreen {
                 // A run begun on another surface must not make the previous
                 // turn live before this turn's canonical user row arrives.
                 if self.is_selected(session_id) {
+                    self.scene_completion = None;
                     self.awaiting_first_token = true;
                 }
                 self.run_began(session_id, run_id, cx);
@@ -8489,6 +8499,11 @@ impl ChatScreen {
             }
             AgentRunEvent::Finished(terminal) => {
                 self.finish_send_preview(session_id, run_id);
+                // Only a live run on the visible task can animate. Unread
+                // bookkeeping below also accepts late or unknown terminals.
+                let celebrate = self.can_celebrate(cx)
+                    && terminal == maple_agent::agent::AgentRunTerminal::Completed
+                    && !self.finished_runs.iter().any(|seen| seen == run_id);
                 if self.finished_runs.len() >= FINISHED_RUNS_KEPT {
                     self.finished_runs.pop_front();
                 }
@@ -8500,7 +8515,10 @@ impl ChatScreen {
                     .get(session_id)
                     .is_none_or(|active| active == run_id);
                 if owns_session {
-                    self.active_runs.remove(session_id);
+                    if self.active_runs.remove(session_id).is_some() && self.is_selected(session_id)
+                    {
+                        self.scene_completion = celebrate.then(motion::now);
+                    }
                     // The markers follow the latest terminal: a completion
                     // or a failure off screen sets one; a stop sets none.
                     // Opening the task (`set_active_session`) is the only
@@ -8682,6 +8700,12 @@ impl Render for ChatScreen {
         // Refreshed every frame; activation changes force a redraw, so
         // this tracks focus closely enough to gate notifications.
         self.window_active = window.is_window_active();
+        if self.scene_completion.is_some_and(|at| {
+            !self.can_celebrate(cx)
+                || motion::now().saturating_duration_since(at) >= motion::COMPANION_CELEBRATION
+        }) {
+            self.scene_completion = None;
+        }
         let vim_in_sidebar = self.application_vim_enabled
             && self.application_vim.region == self::navigation::ChatRegion::Sidebar;
         self.sidebar
@@ -8933,7 +8957,7 @@ impl Render for ChatScreen {
                     .min_h_0()
                     .flex()
                     .flex_row()
-                    .child(self.render_sidebar(sidebar_expansion, window, cx))
+                    .child(self.render_sidebar(sidebar_expansion, empty, window, cx))
                     .child(
                         div()
                             .relative()
@@ -8946,7 +8970,7 @@ impl Render for ChatScreen {
                             .child(
                                 // The header is the window's title bar; a wheel
                                 // over it scrolls nothing.
-                                self.render_header(sidebar_expansion, window, cx)
+                                self.render_header(sidebar_expansion, empty, window, cx)
                                     .on_scroll(|_, _, cx| cx.stop_propagation()),
                             )
                             .child(
@@ -9141,13 +9165,56 @@ fn update_mark(failed: bool) -> Div {
 }
 
 impl ChatScreen {
+    fn scene_covered(&self) -> bool {
+        self.lightbox.is_some()
+            || self.confirm.is_some()
+            || self.trust_prompt.is_some()
+            || self.project_folder_dialog.is_some()
+            || self.feedback.is_some()
+            || self.popup.open_key().is_some()
+    }
+
+    fn can_celebrate(&self, cx: &gpui::App) -> bool {
+        self.visible
+            && self.window_active
+            && !self.scene_covered()
+            && !self.is_host_unavailable()
+            && self.loading_session.is_none()
+            && !cx.reduce_motion()
+            && theme::scene::active(cx).is_some()
+    }
+
+    fn scene_signal(&self) -> theme::scene::Signal {
+        use theme::scene::Signal;
+        if self.scene_covered() {
+            Signal::Covered
+        } else if self.is_host_unavailable() || !self.visible || self.loading_session.is_some() {
+            Signal::Idle
+        } else if self.current_question().is_some() {
+            Signal::Waiting
+        } else if self.is_run_active() || self.has_send_feedback() {
+            Signal::Working
+        } else if let Some(at) = self.scene_completion {
+            Signal::Completed(at)
+        } else {
+            Signal::Idle
+        }
+    }
+
     fn render_sidebar(
         &mut self,
         expansion: f32,
+        empty: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let width = SIDEBAR_RAIL_WIDTH + (SIDEBAR_WIDTH - SIDEBAR_RAIL_WIDTH) * expansion;
+        // On a new task the scene lives in the main pane. In a conversation
+        // give it its own strip, outside the list, selection bar and Settings.
+        let scene = theme::scene::active(cx);
+        let height = scene.map_or(px(0.), |scene| {
+            scene.sidebar_height(window.viewport_size().height, empty)
+        });
         div()
             .relative()
             .flex_none()
@@ -9170,6 +9237,7 @@ impl ChatScreen {
                         .left_0()
                         .w(SIDEBAR_WIDTH)
                         .h_full()
+                        .pb(height)
                         .opacity(expansion)
                         // Fixed bounds keep labels from wrapping as the
                         // outer column narrows; settled frames stay cached.
@@ -9180,9 +9248,43 @@ impl ChatScreen {
                                 .h_full()
                                 .flex_none(),
                             window.is_a11y_active(),
-                        )),
+                        ))
+                        .when_some(scene, |column, scene| {
+                            column.child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .bottom(SETTINGS_ROW_HEIGHT)
+                                    .w_full()
+                                    .h(height)
+                                    .map(|band| {
+                                        if empty {
+                                            band.child(scene.corner())
+                                        } else {
+                                            band.child(scene.sidebar(false, self.scene_signal()))
+                                        }
+                                    }),
+                            )
+                        }),
                 )
             })
+            .when_some(
+                scene.filter(|_| !empty && expansion == 0.),
+                |column, scene| {
+                    column.child(
+                        div()
+                            .absolute()
+                            .bottom(if self.update_notice().is_some() {
+                                STACKED_SETTINGS_HEIGHT
+                            } else {
+                                SETTINGS_ROW_HEIGHT
+                            })
+                            .w_full()
+                            .h(SIDEBAR_RAIL_WIDTH)
+                            .child(scene.sidebar(true, self.scene_signal())),
+                    )
+                },
+            )
             .child(self.render_sidebar_settings(expansion, window, cx))
     }
 
@@ -9385,7 +9487,11 @@ impl ChatScreen {
             } else {
                 SIDEBAR_RAIL_WIDTH
             })
-            .h(px(if stacked { 94. } else { 54. }))
+            .h(if stacked {
+                STACKED_SETTINGS_HEIGHT
+            } else {
+                SETTINGS_ROW_HEIGHT
+            })
             .px_2()
             .py(px(6.))
             .border_t_1()
@@ -9786,6 +9892,7 @@ impl ChatScreen {
     ) -> Div {
         let expanded = self.composer_expanded;
         let fills = self.composer_fills();
+        let scene = theme::scene::active(cx).filter(|_| !fills);
         let hero = match composer_resize {
             Some((progress, _)) => 1. - progress,
             None if expanded => 0.,
@@ -9871,6 +9978,11 @@ impl ChatScreen {
             // pane it would reach past the pane's top edge and draw faintly
             // over the title bar, so the pane clips while the composer moves.
             .when(composer_resize.is_some(), |pane| pane.overflow_hidden())
+            .when_some(scene, |pane, scene| {
+                let frame = self.composer_frame.clone();
+                pane.relative()
+                    .child(scene.welcome(self.scene_signal(), move || frame.get().content))
+            })
             // Expanded, the composer region takes the pane less its padding.
             .child(composer::measure(
                 &self.composer_frame,
@@ -9890,6 +10002,12 @@ impl ChatScreen {
                     .flex_col()
                     .items_center()
                     .when(fills, |column| column.h_full().min_h_0().justify_center())
+                    .when(scene.is_some(), |column| {
+                        column.relative().child(composer::measure(
+                            &self.composer_frame,
+                            |frame, bounds, _| frame.content = bounds,
+                        ))
+                    })
                     .children(title)
                     .child(
                         div()

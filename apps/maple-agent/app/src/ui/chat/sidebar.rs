@@ -4579,7 +4579,7 @@ impl Render for Sidebar {
                 sidebar.child(self.render_selection_bar(cx))
             })
             // Settings stays opaque outside this cached, fading subtree.
-            .child(div().h(px(54.)).flex_none())
+            .child(div().h(super::SETTINGS_ROW_HEIGHT).flex_none())
     }
 }
 

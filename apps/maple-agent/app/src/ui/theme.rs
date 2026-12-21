@@ -4,9 +4,8 @@
 //! backed by typed `Theme` structs (`palettes.rs`) so built-in finishes and
 //! future custom JSON themes share one rendering path. Standard Maple (`Auto`,
 //! `Cloud`, `Graphite`) preserves `docs/brand.md`'s exact light and dark
-//! palettes; 9 additional curated built-in themes (`Dracula`, `Carbon`,
-//! `Titanium`, `Copper`, `Patina`, `Steel`, `Olive`, `Brass`, `Gilded`) follow
-//! the same 60/30/10 hierarchy and automated WCAG contrast floors.
+//! palettes. All finishes use the same surface hierarchy and contrast floors.
+//! A theme can also supply a scene for decorative surfaces and its preview.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -14,6 +13,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use gpui::{Background, ColorSpace, Hsla, Pixels, Rgba, linear_color_stop, linear_gradient, px};
 
 mod palettes;
+pub(crate) mod scene;
 
 /// Light or dark polarity of a resolved theme, used to align native window
 /// chrome (traffic lights, menus, scrollbars) and light/dark shadow curves.
@@ -36,7 +36,7 @@ impl Appearance {
     }
 }
 
-/// Concrete resolved palette identity (11 distinct palettes).
+/// Concrete resolved palette identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum PaletteId {
@@ -51,11 +51,12 @@ pub enum PaletteId {
     Olive = 8,
     Brass = 9,
     Gilded = 10,
+    Christmas = 11,
 }
 
 impl PaletteId {
     #[cfg(test)]
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Dark,
         Self::Light,
         Self::Dracula,
@@ -67,6 +68,7 @@ impl PaletteId {
         Self::Olive,
         Self::Brass,
         Self::Gilded,
+        Self::Christmas,
     ];
 
     fn from_u8(value: u8) -> Self {
@@ -81,6 +83,7 @@ impl PaletteId {
             8 => Self::Olive,
             9 => Self::Brass,
             10 => Self::Gilded,
+            11 => Self::Christmas,
             _ => Self::Dark,
         }
     }
@@ -110,11 +113,12 @@ pub enum Preference {
     Olive = 9,
     Brass = 10,
     Gilded = 11,
+    Christmas = 12,
 }
 
 impl Preference {
-    /// Canonical 4×3 gallery order (3 rows of 4).
-    pub const ALL: [Self; 12] = [
+    /// Gallery order also indexes the focus handles and the in-memory preference.
+    pub const ALL: [Self; 13] = [
         Self::System,
         Self::Light,
         Self::Dark,
@@ -127,6 +131,7 @@ impl Preference {
         Self::Olive,
         Self::Brass,
         Self::Gilded,
+        Self::Christmas,
     ];
 
     pub fn parse(value: &str) -> Self {
@@ -142,6 +147,7 @@ impl Preference {
             "olive" => Self::Olive,
             "brass" => Self::Brass,
             "gilded" => Self::Gilded,
+            "christmas" => Self::Christmas,
             _ => Self::System,
         }
     }
@@ -160,6 +166,7 @@ impl Preference {
             Self::Olive => "olive",
             Self::Brass => "brass",
             Self::Gilded => "gilded",
+            Self::Christmas => "christmas",
         }
     }
 
@@ -177,6 +184,7 @@ impl Preference {
             Self::Olive => "settings-theme-label-olive",
             Self::Brass => "settings-theme-label-brass",
             Self::Gilded => "settings-theme-label-gilded",
+            Self::Christmas => "settings-theme-label-christmas",
         }
     }
 
@@ -196,6 +204,7 @@ impl Preference {
             Self::Olive => Some(PaletteId::Olive),
             Self::Brass => Some(PaletteId::Brass),
             Self::Gilded => Some(PaletteId::Gilded),
+            Self::Christmas => Some(PaletteId::Christmas),
         }
     }
 
@@ -212,6 +221,7 @@ impl Preference {
             9 => Self::Olive,
             10 => Self::Brass,
             11 => Self::Gilded,
+            12 => Self::Christmas,
             _ => Self::System,
         }
     }
@@ -260,6 +270,8 @@ pub struct ChartPalette {
 pub struct Theme {
     pub id: &'static str,
     pub appearance: Appearance,
+    /// Optional artwork. Palette-only themes need no scene state or animation clock.
+    pub scene: Option<&'static scene::Scene>,
     pub finish: FinishMeta,
     pub chart: ChartPalette,
     pub colors: ThemeColors,
@@ -278,6 +290,10 @@ impl Theme {
     pub fn transcript_selection(&self) -> Hsla {
         let alpha = if self.is_light() { 0x54 } else { 0x66 };
         gpui::rgba((self.colors.accent << 8) | alpha).into()
+    }
+
+    fn switch_knob_off(&self) -> u32 {
+        if self.is_light() { 0xffffff } else { 0xf0f0f5 }
     }
 }
 
@@ -543,6 +559,9 @@ color_tokens! {
     /// Text input caret.
     text_cursor;
 
+    /// Resting switch track. Its on state uses the theme accent.
+    switch_track_off;
+
     /// High-contrast default/primary action pill (WCAG AAA in every theme).
     bg_default_button;
     bg_default_button_hover;
@@ -572,9 +591,9 @@ pub fn on_scrim() -> u32 {
     0xf7f7f9
 }
 
-/// Switch knob fill in its resting (off) position over `bg_sidebar_row_selected`.
+/// Switch knob fill in its resting (off) position over `switch_track_off`.
 pub fn switch_knob_off() -> u32 {
-    if is_light() { 0xffffff } else { 0xf0f0f5 }
+    active().switch_knob_off()
 }
 
 /// Effort slider thumb fill (a lifted bright knob across both light and dark themes).
@@ -679,6 +698,22 @@ mod system_appearance_tests {
     }
 
     #[test]
+    fn christmas_is_an_explicit_dark_theme_with_a_scene() {
+        let pref = Preference::parse("christmas");
+        assert_eq!(pref, Preference::Christmas);
+        let id = resolved_palette(pref, Light, Some(true));
+        assert_eq!(id, PaletteId::Christmas);
+        assert_eq!(id.theme().appearance, Appearance::Dark);
+        assert!(id.theme().scene.is_some());
+        assert!(
+            resolved_palette(Preference::System, Dark, None)
+                .theme()
+                .scene
+                .is_none()
+        );
+    }
+
+    #[test]
     fn missing_helper_preserves_native_fallback() {
         assert_eq!(
             resolved_palette(Preference::System, Light, None),
@@ -691,10 +726,16 @@ mod system_appearance_tests {
     }
 
     #[test]
-    fn preference_roundtrips_all_twelve_themes() {
-        assert_eq!(Preference::ALL.len(), 12);
-        for pref in Preference::ALL {
+    fn builtins_roundtrip_through_settings_and_active_theme_indices() {
+        assert_eq!(Preference::ALL.len(), PaletteId::ALL.len() + 1);
+        for (index, pref) in Preference::ALL.into_iter().enumerate() {
+            assert_eq!(pref as usize, index, "focus order must match the gallery");
             assert_eq!(Preference::parse(pref.as_str()), pref);
+            assert_eq!(Preference::from_u8(pref as u8), pref);
+        }
+        for id in PaletteId::ALL {
+            assert_eq!(PaletteId::from_u8(id as u8), id);
+            assert_eq!(Preference::parse(id.theme().id).fixed_palette(), Some(id));
         }
         assert_eq!(
             Preference::parse("unknown-future-theme"),
@@ -725,6 +766,69 @@ mod contrast_tests {
     fn contrast(a: u32, b: u32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// Bright decorative accents also tint text selections. Measure the
+    /// composited fills to catch washed-out writing under a drag highlight.
+    #[test]
+    fn scene_palettes_keep_caption_and_selected_text_legible() {
+        for id in PaletteId::ALL {
+            let theme = id.theme();
+            if theme.scene.is_none() {
+                continue;
+            }
+            let p = theme.colors;
+            let selected =
+                |background, overlay| u32::from(gpui::rgb(background).blend(overlay)) >> 8;
+            let transcript = theme.transcript_selection().to_rgb();
+            for (role, ink, fill) in [
+                ("scene caption", p.accent, p.bg_app),
+                (
+                    "sidebar details",
+                    p.text_muted,
+                    p.bg_sidebar_row_selected_hover,
+                ),
+                (
+                    "composer",
+                    p.text_primary,
+                    selected(p.bg_input, theme.text_selection()),
+                ),
+                ("assistant", p.text_primary, selected(p.bg_app, transcript)),
+                (
+                    "user",
+                    p.text_primary,
+                    selected(p.bg_user_bubble, transcript),
+                ),
+                ("code", p.code_text, selected(p.bg_code_block, transcript)),
+            ] {
+                let ratio = contrast(ink, fill);
+                assert!(ratio >= 4.5, "{} {role} contrast is {ratio:.2}:1", theme.id);
+            }
+        }
+    }
+
+    /// The motion switch sits on the raised settings card. Both the track
+    /// and the thumb must remain distinct in either resting state.
+    #[test]
+    fn scene_motion_switch_is_distinguishable_in_both_states() {
+        for theme in PaletteId::ALL.map(PaletteId::theme) {
+            let p = theme.colors;
+            if theme.scene.is_none() {
+                // Preserve the pre-scene switch styling in the original palettes.
+                assert_eq!(p.switch_track_off, p.bg_sidebar_row_selected);
+                continue;
+            }
+            for (role, a, b) in [
+                ("off track", p.switch_track_off, p.bg_elevated),
+                ("off thumb", theme.switch_knob_off(), p.switch_track_off),
+                ("on track", p.accent, p.bg_elevated),
+                ("on thumb", p.on_accent, p.accent),
+                ("track states", p.switch_track_off, p.accent),
+            ] {
+                let ratio = contrast(a, b);
+                assert!(ratio >= 3., "{} {role} contrast is {ratio:.2}:1", theme.id);
+            }
+        }
     }
 
     /// Every text role must read on every resting surface in every built-in

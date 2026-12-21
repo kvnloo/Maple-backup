@@ -2,12 +2,10 @@
 //!
 //! `GRAPHITE` and `CLOUD` preserve the exact brand-kit dark and light palettes
 //! (`docs/brand.md`) so existing Standard Maple (`Auto`, `Cloud`, `Graphite`)
-//! users see zero visual regression. The remaining 9 built-ins (`Dracula`,
-//! `Carbon`, `Titanium`, `Copper`, `Patina`, `Steel`, `Olive`, `Brass`,
-//! `Gilded`) follow the same 60/30/10 depth hierarchy and pass the automated
-//! WCAG contrast suite in `ui::theme::contrast_tests`.
+//! users see zero visual regression. All built-ins share the same 60/30/10
+//! depth hierarchy and pass the WCAG contrast suite in `ui::theme::contrast_tests`.
 
-use super::{Appearance, ChartPalette, FinishMeta, PaletteId, Theme, ThemeColors};
+use super::{Appearance, ChartPalette, FinishMeta, PaletteId, Theme, ThemeColors, scene};
 
 const LIGHT_CHART_SERIES: [u32; 5] = [0x2f7ed8, 0x1a9e7a, 0xe09b12, 0x7a5cc8, 0xd2578f];
 const DARK_CHART_SERIES: [u32; 5] = [0x3987e5, 0x199e70, 0xc98500, 0x9085e9, 0xd55181];
@@ -47,6 +45,7 @@ const CLOUD_CHART: ChartPalette = ChartPalette {
 pub(super) const GRAPHITE: Theme = Theme {
     id: "dark",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x34353f,
         bezel_bottom: 0x1b1b22,
@@ -106,6 +105,7 @@ pub(super) const GRAPHITE: Theme = Theme {
         bg_title_control: 0x3a3a44,
         bg_title_control_hover: 0x474854,
         text_cursor: 0xf7f7f9,
+        switch_track_off: 0x3a3a44,
         bg_default_button: 0xe8e8ed,
         bg_default_button_hover: 0xf7f7f9,
         bg_default_button_active: 0xd1d2dc,
@@ -116,6 +116,7 @@ pub(super) const GRAPHITE: Theme = Theme {
 pub(super) const CLOUD: Theme = Theme {
     id: "light",
     appearance: Appearance::Light,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0xf5f5f8,
         bezel_bottom: 0xe2e3ea,
@@ -175,6 +176,7 @@ pub(super) const CLOUD: Theme = Theme {
         bg_title_control: 0xe8e8ed,
         bg_title_control_hover: 0xd1d2dc,
         text_cursor: 0x171717,
+        switch_track_off: 0xd1d2dc,
         bg_default_button: 0x171717,
         bg_default_button_hover: 0x2c2c34,
         bg_default_button_active: 0x404040,
@@ -185,6 +187,7 @@ pub(super) const CLOUD: Theme = Theme {
 pub(super) const DRACULA: Theme = Theme {
     id: "dracula",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x4c406f,
         bezel_bottom: 0x232433,
@@ -248,6 +251,7 @@ pub(super) const DRACULA: Theme = Theme {
         bg_title_control: 0x3b3e52,
         bg_title_control_hover: 0x4a4e66,
         text_cursor: 0xf8f8f2,
+        switch_track_off: 0x404358,
         bg_default_button: 0xf2f2ec,
         bg_default_button_hover: 0xffffff,
         bg_default_button_active: 0xdadbe8,
@@ -258,6 +262,7 @@ pub(super) const DRACULA: Theme = Theme {
 pub(super) const CARBON: Theme = Theme {
     id: "carbon",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x2a2a30,
         bezel_bottom: 0x0d0d10,
@@ -321,6 +326,7 @@ pub(super) const CARBON: Theme = Theme {
         bg_title_control: 0x292930,
         bg_title_control_hover: 0x383842,
         text_cursor: 0xf4f4f6,
+        switch_track_off: 0x2a2a31,
         bg_default_button: 0xeaeaf0,
         bg_default_button_hover: 0xffffff,
         bg_default_button_active: 0xd0d0d8,
@@ -331,6 +337,7 @@ pub(super) const CARBON: Theme = Theme {
 pub(super) const TITANIUM: Theme = Theme {
     id: "titanium",
     appearance: Appearance::Light,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0xe3e6ec,
         bezel_bottom: 0xbec4d0,
@@ -394,6 +401,7 @@ pub(super) const TITANIUM: Theme = Theme {
         bg_title_control: 0xd4d8e2,
         bg_title_control_hover: 0xc4c9d6,
         text_cursor: 0x161920,
+        switch_track_off: 0xc5cbd7,
         bg_default_button: 0x1c2028,
         bg_default_button_hover: 0x2c323e,
         bg_default_button_active: 0x3b4252,
@@ -404,6 +412,7 @@ pub(super) const TITANIUM: Theme = Theme {
 pub(super) const COPPER: Theme = Theme {
     id: "copper",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x73442e,
         bezel_bottom: 0x2b1a13,
@@ -467,6 +476,7 @@ pub(super) const COPPER: Theme = Theme {
         bg_title_control: 0x3b2e28,
         bg_title_control_hover: 0x4b3b34,
         text_cursor: 0xf5ece6,
+        switch_track_off: 0x40312b,
         bg_default_button: 0xf0e4dd,
         bg_default_button_hover: 0xfaf2ed,
         bg_default_button_active: 0xd8c8bf,
@@ -477,6 +487,7 @@ pub(super) const COPPER: Theme = Theme {
 pub(super) const PATINA: Theme = Theme {
     id: "patina",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x30594d,
         bezel_bottom: 0x14221e,
@@ -540,6 +551,7 @@ pub(super) const PATINA: Theme = Theme {
         bg_title_control: 0x273933,
         bg_title_control_hover: 0x334b43,
         text_cursor: 0xeaf5f1,
+        switch_track_off: 0x2b3f39,
         bg_default_button: 0xe6f2ed,
         bg_default_button_hover: 0xf4faf7,
         bg_default_button_active: 0xc8dbd3,
@@ -550,6 +562,7 @@ pub(super) const PATINA: Theme = Theme {
 pub(super) const STEEL: Theme = Theme {
     id: "steel",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x394b66,
         bezel_bottom: 0x171d28,
@@ -613,6 +626,7 @@ pub(super) const STEEL: Theme = Theme {
         bg_title_control: 0x2a3445,
         bg_title_control_hover: 0x37445a,
         text_cursor: 0xedf2f8,
+        switch_track_off: 0x2f3b4f,
         bg_default_button: 0xe8eef6,
         bg_default_button_hover: 0xf5f8fc,
         bg_default_button_active: 0xcbd5e4,
@@ -623,6 +637,7 @@ pub(super) const STEEL: Theme = Theme {
 pub(super) const OLIVE: Theme = Theme {
     id: "olive",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x4a523b,
         bezel_bottom: 0x1d2117,
@@ -686,6 +701,7 @@ pub(super) const OLIVE: Theme = Theme {
         bg_title_control: 0x32372b,
         bg_title_control_hover: 0x414838,
         text_cursor: 0xeff3e7,
+        switch_track_off: 0x383e2f,
         bg_default_button: 0xeaf0e1,
         bg_default_button_hover: 0xf6faef,
         bg_default_button_active: 0xcfd7c4,
@@ -696,6 +712,7 @@ pub(super) const OLIVE: Theme = Theme {
 pub(super) const BRASS: Theme = Theme {
     id: "brass",
     appearance: Appearance::Dark,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0x735e30,
         bezel_bottom: 0x262014,
@@ -759,6 +776,7 @@ pub(super) const BRASS: Theme = Theme {
         bg_title_control: 0x3a3427,
         bg_title_control_hover: 0x4a4332,
         text_cursor: 0xf5f0e2,
+        switch_track_off: 0x40392a,
         bg_default_button: 0xf1ecdc,
         bg_default_button_hover: 0xfaf6eb,
         bg_default_button_active: 0xd9d1bc,
@@ -769,6 +787,7 @@ pub(super) const BRASS: Theme = Theme {
 pub(super) const GILDED: Theme = Theme {
     id: "gilded",
     appearance: Appearance::Light,
+    scene: None,
     finish: FinishMeta {
         bezel_top: 0xead6a3,
         bezel_bottom: 0xc5a258,
@@ -832,10 +851,88 @@ pub(super) const GILDED: Theme = Theme {
         bg_title_control: 0xe3d9c3,
         bg_title_control_hover: 0xd5c8ad,
         text_cursor: 0x241e14,
+        switch_track_off: 0xd8ccb2,
         bg_default_button: 0x241e14,
         bg_default_button_hover: 0x382f20,
         bg_default_button_active: 0x4a3f2c,
         text_on_default_button: 0xfcf9f2,
+    },
+};
+
+/// Candlelight against a blue night sky and a deeper evergreen sidebar.
+/// Keep chart series on the established dark ramp for color vision separation.
+pub(super) const CHRISTMAS: Theme = Theme {
+    id: "christmas",
+    appearance: Appearance::Dark,
+    scene: Some(&scene::CHRISTMAS),
+    finish: FinishMeta {
+        bezel_top: 0x38685c,
+        bezel_bottom: 0x183448,
+        bezel_border: 0x55796f,
+    },
+    chart: ChartPalette {
+        grid: 0x263e49,
+        axis: 0x466571,
+        ..GRAPHITE_CHART
+    },
+    colors: ThemeColors {
+        bg_app: 0x0d1c29,
+        bg_sidebar: 0x102a2c,
+        bg_elevated: 0x1b333d,
+        bg_sidebar_card: 0x193a39,
+        bg_sidebar_pill: 0x244744,
+        bg_input: 0x122632,
+        bg_user_bubble: 0x19303e,
+        bg_code_block: 0x09151f,
+        bg_tool_card: 0x142a36,
+        border: 0x34515b,
+        border_subtle: 0x263e49,
+        text_primary: 0xeff6f8,
+        text_sidebar: 0xcae1db,
+        text_heading: 0xf6fbfa,
+        text_secondary: 0xbad2d9,
+        text_muted: 0xa2bdc3,
+        text_faint: 0x86a4ab,
+        accent: 0xffcf80,
+        accent_hover: 0xffdfaa,
+        on_accent: 0x271c0c,
+        accent_container: 0x473621,
+        accent_ink: 0xffda94,
+        status_running: 0xafd8eb,
+        status_success: 0x79dab2,
+        status_error: 0xff8f93,
+        on_error: 0x290e19,
+        spell_error: 0xff8f93,
+        status_warning: 0xffb574,
+        code_text: 0xe1f3fa,
+        link: 0x8ad3fa,
+        badge_fill: 0x532638,
+        badge_text: 0xffc7d3,
+        permission_fill: 0x342a24,
+        permission_border: 0x826442,
+        bg_composer_tray: 0x172e3d,
+        composer_frame_border: 0x34505f,
+        composer_focus: 0xffcf80,
+        border_strong: 0x55737d,
+        user_bubble_border: 0x365761,
+        bg_sidebar_chrome: 0x102a2c,
+        bg_sidebar_row_hover: 0x1c3b3b,
+        bg_sidebar_row_selected: 0x20433f,
+        bg_sidebar_row_selected_hover: 0x254844,
+        sidebar_running: 0xffdb97,
+        sidebar_running_shine: 0xfff5d8,
+        sidebar_finished: 0x79dab2,
+        display_text: 0xe7f2f2,
+        send_top: 0xffdf9f,
+        send_bottom: 0xf1b75d,
+        bg_title_control: 0x284450,
+        bg_title_control_hover: 0x395966,
+        text_cursor: 0xf8fcf9,
+        switch_track_off: 0x498377,
+        bg_default_button: 0xf2f7f5,
+        bg_default_button_hover: 0xfffffa,
+        bg_default_button_active: 0xc7dbdb,
+        text_on_default_button: 0x0d1c29,
     },
 };
 
@@ -852,5 +949,6 @@ pub(super) fn lookup(id: PaletteId) -> &'static Theme {
         PaletteId::Olive => &OLIVE,
         PaletteId::Brass => &BRASS,
         PaletteId::Gilded => &GILDED,
+        PaletteId::Christmas => &CHRISTMAS,
     }
 }
