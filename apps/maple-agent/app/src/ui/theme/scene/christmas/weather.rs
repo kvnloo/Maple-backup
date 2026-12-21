@@ -116,9 +116,41 @@ fn snowflakes(field: Field, w: f32, h: f32, t: f32, mut draw: impl FnMut(usize, 
     }
 }
 
+/// Consecutive dots share a tint and draw order. Give GPUI one bounds
+/// lookup per batch, keeping the scratch space on the stack. A crystal
+/// or halo ends the batch so it still blends over all earlier dots.
+#[derive(Default)]
+struct SnowDots {
+    pending: [[f32; 4]; 32],
+    len: usize,
+}
+
+impl SnowDots {
+    fn push(&mut self, window: &mut Window, x: f32, y: f32, radius: f32, opacity: f32) {
+        self.pending[self.len] = [x, y, radius, opacity];
+        self.len += 1;
+        if self.len == self.pending.len() {
+            self.flush(window);
+        }
+    }
+
+    fn flush(&mut self, window: &mut Window) {
+        if self.len == 0 {
+            return;
+        }
+        window.paint_layer(|window| {
+            for &[x, y, radius, opacity] in &self.pending[..self.len] {
+                dot(window, x, y, radius, 0xe5f7ff, opacity);
+            }
+        });
+        self.len = 0;
+    }
+}
+
 fn flurry(b: Rect, frame: Frame, field: Field, window: &mut Window, cx: &mut App) {
     let (w, h) = (b.size.width.as_f32(), b.size.height.as_f32());
     let t = frame.seconds / motion::SCENE_DRIFT.as_secs_f32();
+    let mut dots = SnowDots::default();
     snowflakes(field, w, h, t, |i, depth, dx, dy| {
         let x = b.left().as_f32() + dx;
         let y = b.top().as_f32() + dy;
@@ -137,6 +169,7 @@ fn flurry(b: Rect, frame: Frame, field: Field, window: &mut Window, cx: &mut App
         if i % 24 == 7 && h > 72. && w > 44. && !matches!(field, Field::Panel) {
             let side = (7. + depth * 9.) * motion::smoothstep(intensity);
             if side >= 1. {
+                dots.flush(window);
                 artwork(
                     include_bytes!("crystal.svg"),
                     rect(x - side * 0.5, y - side * 0.5, side, side),
@@ -147,11 +180,13 @@ fn flurry(b: Rect, frame: Frame, field: Field, window: &mut Window, cx: &mut App
         } else {
             let r = 0.55 + depth * depth * 1.58;
             if depth > 0.86 && !matches!(field, Field::Panel) {
+                dots.flush(window);
                 super::glow(window, x, y, 3.3 * r, 0xbbe5ff, bright * 0.44);
             }
-            dot(window, x, y, r, 0xe5f7ff, bright);
+            dots.push(window, x, y, r, bright);
         }
     });
+    dots.flush(window);
 }
 
 #[cfg(test)]

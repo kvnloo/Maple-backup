@@ -46,26 +46,32 @@ fn strand(bounds: Rect, frame: Frame, small: bool, window: &mut Window, cx: &mut
         let u = t.fract();
         (left + span * t, top + 4. * drop * u * (1. - u))
     };
-    // A halo overlaps the previous bulb. Submit by material so GPUI can
-    // batch every shadow together, then all the lit glass.
+    // A halo overlaps the previous bulb. Give sockets, halos and lit
+    // glass a layer each, preserving their order along the whole wire.
     let r = if small { 2.55 } else { 3.3 };
-    for i in 0..n * bulbs {
-        let (x, y) = wire(i as f32 + 0.5);
-        window.paint_quad(fill(rect(x - r * 0.5, y, r, r * 1.4), rgb(0xb59760)));
-    }
+    window.paint_layer(|window| {
+        for i in 0..n * bulbs {
+            let (x, y) = wire(i as f32 + 0.5);
+            window.paint_quad(fill(rect(x - r * 0.5, y, r, r * 1.4), rgb(0xb59760)));
+        }
+    });
     let glass = (0..n * bulbs).map(|i| {
         let (x, y) = wire(i as f32 + 0.5);
         let color = palette[i % palette.len()];
         let light = (phase * TAU + i as f32 * 2.08).cos() * 0.25 + 0.75;
         (x, y + 2. * r, color, light)
     });
-    for (x, cy, color, light) in glass.clone() {
-        glow(window, x, cy, r * 5., color, 0.7 * light);
-    }
-    for (x, cy, color, light) in glass {
-        dot(window, x, cy, r, color, 0.95);
-        dot(window, x, cy - r * 0.18, r * 0.54, 0xfff8dd, light);
-    }
+    window.paint_layer(|window| {
+        for (x, cy, color, light) in glass.clone() {
+            glow(window, x, cy, r * 5., color, 0.7 * light);
+        }
+    });
+    window.paint_layer(|window| {
+        for (x, cy, color, light) in glass {
+            dot(window, x, cy, r, color, 0.95);
+            dot(window, x, cy - r * 0.18, r * 0.54, 0xfff8dd, light);
+        }
+    });
     if small || h < 96. || w < 320. {
         return;
     }
