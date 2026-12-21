@@ -442,10 +442,9 @@ impl ChatScreen {
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
-                        .when_some(
-                            theme::scene::active(cx).and_then(|scene| scene.message),
-                            |bubble, style| style(bubble),
-                        )
+                        .when_some(theme::scene::active(cx), |bubble, scene| {
+                            scene.message(bubble)
+                        })
                         .id("pending-send-body")
                         .debug_selector(|| "pending-send-body".to_string())
                         .max_h(px(180.))

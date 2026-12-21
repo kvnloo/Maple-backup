@@ -69,7 +69,7 @@ settings-filter-placeholder = Filtrar configuración…
 settings-filter-empty = No hay secciones que coincidan.
 # Términos ocultos de filtro por sección: nombres anteriores de las páginas y los controles que se movieron ahí. Separados por comas, se comparan como subcadenas.
 settings-keywords-general = valores predeterminados, idioma, notificaciones, vim, voz, lectura, instrucciones del agente, system prompt, línea de comandos, cli, maple-agent
-settings-keywords-appearance = tema, apariencia, auto, oscuro, claro, sistema, cloud, graphite, dracula, carbon, titanium, copper, patina, steel, olive, brass, gilded, navidad, christmas, invierno, nieve, muñeco de nieve, animación, movimiento, fuente, tamaño del texto, detalles de herramientas, resúmenes
+settings-keywords-appearance = tema, apariencia, auto, oscuro, claro, sistema, cloud, graphite, dracula, carbon, titanium, copper, patina, steel, olive, brass, gilded, navidad, christmas, invierno, nieve, muñeco de nieve, animación, movimiento, fuente, tamaño del texto, detalles de herramientas, resúmenes, midnight tokyo, medianoche, tokio, neón, lluvia, gato, sakura, flor de cerezo, pétalos, abanico, anime, acompañante
 settings-keywords-shortcuts = teclado, atajos, combinaciones
 settings-keywords-integrations = mcp, servidores, agentes de código, uso de la computadora, servidor personalizado
 settings-keywords-tools = web, python, terminal, shell, archivos, leer, escribir, editar, buscar
@@ -119,6 +119,8 @@ settings-theme-label-olive = Olive
 settings-theme-label-brass = Brass
 settings-theme-label-gilded = Gilded
 settings-theme-label-christmas = Navidad
+settings-theme-label-midnight-tokyo = Midnight Tokyo
+settings-theme-label-sakura = Sakura
 settings-theme-animated = Animado
 settings-theme-motion-paused = Animación en pausa
 settings-font-label-system = Sistema

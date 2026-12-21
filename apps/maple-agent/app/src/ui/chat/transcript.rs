@@ -1481,10 +1481,7 @@ fn render_message(item: &AgentTimelineItem, revision: u64, transcript: &Transcri
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
-                        .when_some(
-                            ctx.scene.and_then(|scene| scene.message),
-                            |bubble, style| style(bubble),
-                        )
+                        .when_some(ctx.scene, |bubble, scene| scene.message(bubble))
                         .text_color(gpui::rgb(theme::text_primary()))
                         .child(rich_text::plain_paragraph(
                             display.clone(),

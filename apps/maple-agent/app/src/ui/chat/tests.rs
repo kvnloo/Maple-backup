@@ -1469,12 +1469,12 @@ mod state_tests {
         (chat, cx)
     }
 
-    fn christmas_scene(cx: &mut gpui::App) {
+    fn test_scene(preference: theme::Preference, cx: &mut gpui::App) {
         // This fixture owns only its app. Leave process-wide color atomics
         // alone while unrelated rendering tests run on other threads.
         cx.set_global(theme::GlobalTheme {
-            active: Arc::new(theme::PaletteId::Christmas.theme().clone()),
-            preference: theme::Preference::Christmas,
+            active: Arc::new(preference.fixed_palette().unwrap().theme().clone()),
+            preference,
         });
     }
 
@@ -1483,27 +1483,32 @@ mod state_tests {
         cx.update(|cx| cx.set_reduce_motion(true));
         let (chat, cx) = chat_window(cx, |this, _| this.selected_session = None);
         let original = cx.debug_bounds("composer-box").unwrap();
-        cx.update(|_, cx| {
-            christmas_scene(cx);
-            chat.update(cx, |_, cx| cx.notify());
-        });
-        cx.run_until_parked();
-        assert_eq!(cx.debug_bounds("composer-box").unwrap(), original);
-        for (w, h) in [(1200., 800.), (900., 560.)] {
-            cx.simulate_resize(gpui::size(px(w), px(h)));
+        let mut draft = String::new();
+        for preference in theme::scene::scene_preferences() {
+            cx.simulate_resize(gpui::size(px(1200.), px(800.)));
+            cx.update(|_, cx| {
+                test_scene(preference, cx);
+                chat.update(cx, |_, cx| cx.notify());
+            });
             cx.run_until_parked();
-            let bounds = cx.debug_bounds("composer-box").unwrap();
-            let quiet = chat.read_with(cx, |this, _| this.composer_frame.get().content);
-            assert!(quiet.top() < bounds.top() && quiet.bottom() > bounds.bottom());
-            assert!(quiet.left() <= bounds.left() && quiet.right() >= bounds.right());
+            assert_eq!(cx.debug_bounds("composer-box").unwrap(), original);
+            for (w, h) in [(1200., 800.), (900., 560.)] {
+                cx.simulate_resize(gpui::size(px(w), px(h)));
+                cx.run_until_parked();
+                let bounds = cx.debug_bounds("composer-box").unwrap();
+                let quiet = chat.read_with(cx, |this, _| this.composer_frame.get().content);
+                assert!(quiet.top() < bounds.top() && quiet.bottom() > bounds.bottom());
+                assert!(quiet.left() <= bounds.left() && quiet.right() >= bounds.right());
+            }
+            let editor = cx.debug_bounds("composer-box").unwrap();
+            cx.simulate_click(editor.center(), gpui::Modifiers::default());
+            cx.simulate_input(preference.as_str());
+            draft.push_str(preference.as_str());
+            cx.run_until_parked();
+            chat.read_with(cx, |this, cx| {
+                assert_eq!(this.composer.as_ref().unwrap().read(cx).text_ref(), draft);
+            });
         }
-        let editor = cx.debug_bounds("composer-box").unwrap();
-        cx.simulate_click(editor.center(), gpui::Modifiers::default());
-        cx.simulate_input("snow");
-        cx.run_until_parked();
-        chat.read_with(cx, |this, cx| {
-            assert_eq!(this.composer.as_ref().unwrap().read(cx).text_ref(), "snow");
-        });
     }
 
     #[gpui::test]
@@ -1511,36 +1516,38 @@ mod state_tests {
         use crate::ui::theme::scene::Signal;
 
         cx.update(|cx| cx.set_reduce_motion(true));
-        let (chat, cx) = chat_window(cx, |chat, cx| {
-            christmas_scene(cx);
-            chat.visible = true;
-            chat.sidebar_collapsed = false;
-            chat.replace_timeline(long_timeline());
-        });
-        let editor = cx.debug_bounds("composer-box").expect("composer");
-        let view = chat.read_with(cx, |chat, _| chat.list_state.viewport_bounds());
-        assert_eq!(editor.left(), view.left());
-        assert_eq!(editor.right(), view.right());
-        assert!(view.left() > SIDEBAR_WIDTH + px(48.));
-        assert!(view.right() < px(1200. - 48.));
+        for preference in theme::scene::scene_preferences() {
+            let (chat, cx) = chat_window(cx, |chat, cx| {
+                test_scene(preference, cx);
+                chat.visible = true;
+                chat.sidebar_collapsed = false;
+                chat.replace_timeline(long_timeline());
+            });
+            let editor = cx.debug_bounds("composer-box").expect("composer");
+            let view = chat.read_with(cx, |chat, _| chat.list_state.viewport_bounds());
+            assert_eq!(editor.left(), view.left());
+            assert_eq!(editor.right(), view.right());
+            assert!(view.left() > SIDEBAR_WIDTH + px(48.));
+            assert!(view.right() < px(1200. - 48.));
 
-        // The rink and the candy cane leave wheel events for the pane,
-        // even directly over an ornament or the skating companion.
-        wheel_at(cx, 600., 300., wheel_pixels(400.));
-        for (x, y) in [(319., 104.), (326., 697.), (1150., 762.), (1195., 300.)] {
-            let ix = reference_row(&chat, cx);
-            let before = row_top(&chat, cx, ix).unwrap();
-            wheel_at(cx, x, y, wheel_pixels(60.));
-            assert_eq!(row_top(&chat, cx, ix), Some(before + px(60.)));
+            // Each scene leaves wheel events for the transcript pane,
+            // even directly over an ornament or the moving companion.
+            wheel_at(cx, 600., 300., wheel_pixels(400.));
+            for (x, y) in [(319., 104.), (326., 697.), (1150., 762.), (1195., 300.)] {
+                let ix = reference_row(&chat, cx);
+                let before = row_top(&chat, cx, ix).unwrap();
+                wheel_at(cx, x, y, wheel_pixels(60.));
+                assert_eq!(row_top(&chat, cx, ix), Some(before + px(60.)));
+            }
+            let at = gpui::point(px(1168.), px(123.));
+            cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+            cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+            cx.run_until_parked();
+            chat.read_with(cx, |chat, _| {
+                assert_eq!(chat.popup.open_key(), Some(&ChatPopup::Transcript(at)));
+                assert!(matches!(chat.scene_signal(), Signal::Covered));
+            });
         }
-        let at = gpui::point(px(1168.), px(123.));
-        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.run_until_parked();
-        chat.read_with(cx, |chat, _| {
-            assert_eq!(chat.popup.open_key(), Some(&ChatPopup::Transcript(at)));
-            assert!(matches!(chat.scene_signal(), Signal::Covered));
-        });
     }
 
     #[gpui::test]
@@ -1553,7 +1560,7 @@ mod state_tests {
 
         let chat = screen(cx);
         chat.update(cx, |this, cx| {
-            christmas_scene(cx);
+            test_scene(theme::Preference::Christmas, cx);
             cx.set_reduce_motion(false);
             this.window_active = true;
             this.visible = false;

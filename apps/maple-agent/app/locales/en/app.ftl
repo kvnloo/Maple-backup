@@ -69,7 +69,7 @@ settings-filter-placeholder = Filter settings…
 settings-filter-empty = No matching sections.
 # Hidden filter terms per section: former page names and the controls that moved there. Comma-separated, matched as plain substrings.
 settings-keywords-general = defaults, language, notifications, vim, voice, speech, agent instructions, system prompt, command line, cli, maple-agent
-settings-keywords-appearance = theme, appearance, auto, dark, light, system, cloud, graphite, dracula, carbon, titanium, copper, patina, steel, olive, brass, gilded, christmas, winter, snow, snowman, animation, motion, font, text size, tool details, summaries
+settings-keywords-appearance = theme, appearance, auto, dark, light, system, cloud, graphite, dracula, carbon, titanium, copper, patina, steel, olive, brass, gilded, christmas, winter, snow, snowman, animation, motion, font, text size, tool details, summaries, midnight tokyo, neon, rain, cat, sakura, cherry blossom, petals, fan, anime, companion
 settings-keywords-shortcuts = keyboard, bindings, hotkeys
 settings-keywords-integrations = mcp, servers, coding agents, computer use, custom server
 settings-keywords-tools = web, python, terminal, shell, files, read, write, edit, search
@@ -119,6 +119,8 @@ settings-theme-label-olive = Olive
 settings-theme-label-brass = Brass
 settings-theme-label-gilded = Gilded
 settings-theme-label-christmas = Christmas
+settings-theme-label-midnight-tokyo = Midnight Tokyo
+settings-theme-label-sakura = Sakura
 settings-theme-animated = Animated
 settings-theme-motion-paused = Motion paused
 settings-font-label-system = System

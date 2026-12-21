@@ -2607,9 +2607,14 @@ mod tests {
                 this.application_vim.target = Some(SettingsTarget::Appearance(
                     AppearanceTarget::Theme(Preference::Gilded),
                 ));
-                this.execute_application_vim(SettingsApplicationCommand::Next, window, cx);
-                this.execute_application_vim(SettingsApplicationCommand::Activate, window, cx);
-                assert_eq!(this.theme, Preference::Christmas);
+                for &choice in &Preference::ALL[Preference::Gilded as usize + 1..] {
+                    this.execute_application_vim(SettingsApplicationCommand::Next, window, cx);
+                    this.execute_application_vim(SettingsApplicationCommand::Activate, window, cx);
+                    assert_eq!(this.theme, choice);
+                    assert_eq!(this.settings.theme, choice.as_str());
+                    assert_eq!(cx.theme().id, choice.as_str());
+                    assert!(cx.theme().scene.is_some());
+                }
                 this.execute_application_vim(SettingsApplicationCommand::Next, window, cx);
                 assert_eq!(
                     this.application_vim.target,
@@ -2772,13 +2777,18 @@ mod tests {
             );
         });
         assert_visible(Preference::Gilded as usize + 1, short_cx);
-        short_cx.simulate_keystrokes("tab");
-        short_cx.run_until_parked();
-        assert_visible(Preference::Christmas as usize + 1, short_cx);
-        press_and_release("enter", short_cx);
-        short_settings.update(short_cx, |this, _| {
-            assert_eq!(this.settings.theme, "christmas");
-        });
+        let scenes = &Preference::ALL[Preference::Gilded as usize + 1..];
+        for &choice in scenes {
+            short_cx.simulate_keystrokes("tab");
+            short_cx.run_until_parked();
+            assert_visible(choice as usize + 1, short_cx);
+            press_and_release("enter", short_cx);
+            short_settings.update(short_cx, |this, cx| {
+                assert_eq!(this.settings.theme, choice.as_str());
+                assert_eq!(cx.theme().id, choice.as_str());
+            });
+        }
+        let last = *scenes.last().unwrap();
         short_cx.simulate_keystrokes("tab");
         short_cx.run_until_parked();
         assert_visible(REDUCE_MOTION_INDEX, short_cx);
@@ -2795,7 +2805,7 @@ mod tests {
         let start = motion::now();
         motion::set_test_now(Some(start));
         short_cx.simulate_keystrokes("shift-tab");
-        assert_visible(Preference::Christmas as usize + 1, short_cx);
+        assert_visible(last as usize + 1, short_cx);
         short_cx.simulate_keystrokes("escape");
         assert_visible(THEME_TOGGLE_INDEX, short_cx);
         short_cx.simulate_keystrokes("tab");
@@ -2808,7 +2818,7 @@ mod tests {
         press_and_release("space", short_cx);
         short_settings.update(short_cx, |this, cx| {
             assert!(this.settings.reduce_motion && cx.reduce_motion());
-            assert_eq!(this.settings.theme, "christmas");
+            assert_eq!(this.settings.theme, last.as_str());
             this.choose_theme(Preference::System, cx);
             assert!(cx.theme().scene.is_none());
         });
@@ -2911,14 +2921,21 @@ mod tests {
             gilded.right()
         );
 
-        let scene = cx
-            .debug_bounds("setting-appearance-christmas")
-            .expect("scene card renders");
-        assert!(scene.right() <= window_right && scene.left() >= px(0.));
-        assert!(
-            scene.size.width > 3. * gilded.size.width,
-            "a scene spans the row"
-        );
+        for id in [
+            "setting-appearance-christmas",
+            "setting-appearance-midnight-tokyo",
+            "setting-appearance-sakura",
+        ] {
+            let scene = cx.debug_bounds(id).expect("scene card renders");
+            assert!(
+                scene.right() <= window_right && scene.left() >= px(0.),
+                "{id}"
+            );
+            assert!(
+                scene.size.width > 3. * gilded.size.width,
+                "{id} spans the row"
+            );
+        }
 
         // Collapsing while Vim targets a hidden card reconciles back to ThemeToggle.
         settings.update(cx, |this, cx| {
@@ -3034,6 +3051,9 @@ mod tests {
             ("theme", Section::Appearance),
             ("christmas", Section::Appearance),
             ("snowman", Section::Appearance),
+            ("midnight tokyo", Section::Appearance),
+            ("sakura", Section::Appearance),
+            ("cherry blossom", Section::Appearance),
         ] {
             settings.update(cx, |this, cx| {
                 this.sidebar_filter

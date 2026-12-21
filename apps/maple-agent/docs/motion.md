@@ -80,9 +80,14 @@ and a plain title.
 
 The resolved [theme](../app/src/ui/theme.rs) can carry a
 [scene](../app/src/ui/theme/scene.rs). Palettes without one reserve no
-extra space and start no clock. Choosing **Christmas** opts into the
-[winter scene](../app/src/ui/theme/scene/christmas.rs). The app never
-switches by date.
+extra space and start no clock. Choose a scene under **Settings → Appearance**.
+The app never switches by date.
+
+| Theme | Appearance | Companion and setting |
+|---|---|---|
+| [Christmas](../app/src/ui/theme/scene/christmas.rs) | Dark | A snowman skates under the northern lights and tosses a star |
+| [Midnight Tokyo](../app/src/ui/theme/scene/tokyo.rs) | Dark | A station cat follows a neon fish between trains |
+| [Sakura](../app/src/ui/theme/scene/sakura.rs) | Light | A dancer opens a folding fan by the lake and a shrine fox greets the pointer |
 
 | Surface | What the scene can use |
 |---|---|
@@ -102,23 +107,39 @@ outer margin can grow by up to 52 px per side on medium widths. The
 scrollbar and the context menu still reach the window edge. On short
 windows the footer shrinks, then gives all its space back to the list.
 
-To add a built-in scene, assign it to a palette. Compose the surfaces
-from ordered `Layer` values. Give each layer a `Region` and a minimum
-useful size. Leave unused stacks empty. Optional styles can dress the
-New Task button, current task marker, composer rim, user messages and
-code headers. Keep existing control identity, focus, contrast, hit targets
-and keyboard behavior. Decorative canvases add no input handlers or
-accessibility nodes. Bundled SVG artwork uses GPUI's asset cache. The
-renderer needs no message text, project path, account data or network
-access. There is no external theme loader or script execution.
+### Adding a built-in scene
 
-An optional route moves a companion inside the granted strip. Position
-and velocity come from one time sample, including the passive hover test.
-The snowman's feet, scarf, spray and face follow that sample. Weather
-uses fixed-height tiles so an incoming line of text can cover flakes
-without restarting them. The snowman and robin share the visible turn's
-status. A successful turn triggers the star toss and answering notes.
-Background, replayed, cancelled and failed turns do not start a celebration.
+1. Define the [palette](../app/src/ui/theme/palettes.rs) with a stable
+   settings ID and a link to the scene. Add one entry to `finishes!` in
+   [theme.rs](../app/src/ui/theme.rs). The catalog supplies picker order,
+   preference parsing and the resolved palette. Add the label and search
+   terms in [each language](localization.md).
+2. Compose each surface from ordered `Layer` values. Choose a `Region` and
+   the minimum size at which that layer earns a repaint. Leave unused
+   stacks empty. Supply a compact composition for the gallery. Its clock
+   stays at rest even while another scene is running.
+3. Use the optional [control decorations](../app/src/ui/theme/scene/controls.rs)
+   for the button, current task, composer rim, messages or code headers.
+   A button or header painting yields space to translated labels. Message
+   corners must fit in the smallest bubble's top or right padding.
+   Keep the original controls, hit targets, keyboard behavior and contrast.
+4. Bundle the illustrations with the scene. GPUI caches each SVG at 2×.
+   A [sprite sheet](../app/src/ui/theme/scene/sprites.rs) can supply many
+   poses or particles. An `Atlas` positions a character's parts in design
+   coordinates and snaps them to device pixels. Changing the pose or
+   resizing the window reuses the same texture.
+
+Each companion can set an `actor_limit` and a route in two dimensions.
+Position, velocity, gesture and the passive pointer test use the same time
+sample. The host clamps the route to the space it granted the actor.
+Use `seed` for repeatable variation across particles and `fade_horizon`
+to soften a skyline clipped by a growing response.
+
+Decorative layers add no controls or accessibility nodes. The host passes
+the visible task's coarse state. Only a successful foreground turn starts
+a celebration. The painters need no message text, project path, account
+data or network access. All recipes ship in the app. There is no external
+theme loader or script execution.
 
 One `SceneClock` per moving surface drives all its layers. The loop
 scheduler coalesces requests per view at 15 fps, or 6 fps under thermal
@@ -128,10 +149,12 @@ no timer at rest. Hidden or inactive windows, focused menus, modal dialogs
 and **Reduce motion** pause animation. Normal task controls communicate
 status independently of the artwork.
 
-Run `cargo test --locked -p maple-agent-app --bin maple-agent -- scene`
-in the component shell for layout, artwork, poses, input, timing and
-chat event tests. Run the `appearance_theme` tests for keyboard and
-pointer behavior in the gallery.
+In the component shell, run
+`cargo test --locked -p maple-agent-app --bin maple-agent -- scene appearance_theme ui::theme::`.
+This covers layout, artwork, poses, contrast, input, timing, task events
+and gallery navigation. Compare all scenes at the same window sizes,
+including an expanded editor, a question card, a long answer, a collapsed
+sidebar and both settings of **Reduce motion**.
 
 ## Where motion applies
 

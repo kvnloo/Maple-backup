@@ -1386,10 +1386,7 @@ impl ChatScreen {
                         .bg(gpui::rgb(theme::bg_user_bubble()))
                         .border_1()
                         .border_color(gpui::rgb(theme::user_bubble_border()))
-                        .when_some(
-                            render_ctx.scene.and_then(|scene| scene.message),
-                            |bubble, style| style(bubble),
-                        )
+                        .when_some(render_ctx.scene, |bubble, scene| scene.message(bubble))
                         .text_color(gpui::rgb(theme::text_primary()))
                         .child(turn.question.clone()),
                 ),

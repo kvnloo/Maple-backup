@@ -36,194 +36,109 @@ impl Appearance {
     }
 }
 
-/// Concrete resolved palette identity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum PaletteId {
-    Dark = 0,
-    Light = 1,
-    Dracula = 2,
-    Carbon = 3,
-    Titanium = 4,
-    Copper = 5,
-    Patina = 6,
-    Steel = 7,
-    Olive = 8,
-    Brass = 9,
-    Gilded = 10,
-    Christmas = 11,
-}
+// Keep every built-in in one catalog. The two Maple defaults have different
+// historical ordering in the palette cache and in the appearance picker.
+// Only string IDs cross the settings boundary.
+macro_rules! finishes {
+    ($($name:ident => $palette:ident, $label:literal;)+) => {
+        const FINISH_COUNT: usize = [$($label,)+].len();
 
-impl PaletteId {
-    #[cfg(test)]
-    pub const ALL: [Self; 12] = [
-        Self::Dark,
-        Self::Light,
-        Self::Dracula,
-        Self::Carbon,
-        Self::Titanium,
-        Self::Copper,
-        Self::Patina,
-        Self::Steel,
-        Self::Olive,
-        Self::Brass,
-        Self::Gilded,
-        Self::Christmas,
-    ];
-
-    fn from_u8(value: u8) -> Self {
-        match value {
-            1 => Self::Light,
-            2 => Self::Dracula,
-            3 => Self::Carbon,
-            4 => Self::Titanium,
-            5 => Self::Copper,
-            6 => Self::Patina,
-            7 => Self::Steel,
-            8 => Self::Olive,
-            9 => Self::Brass,
-            10 => Self::Gilded,
-            11 => Self::Christmas,
-            _ => Self::Dark,
+        /// The concrete palette in use, including when following the OS.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum PaletteId {
+            Dark, Light, $($name,)+
         }
-    }
 
-    pub fn theme(self) -> &'static Theme {
-        palettes::lookup(self)
-    }
+        impl PaletteId {
+            const ALL: [Self; FINISH_COUNT + 2] = [Self::Dark, Self::Light, $(Self::$name,)+];
+
+            fn from_u8(value: u8) -> Self {
+                Self::ALL.get(usize::from(value)).copied().unwrap_or(Self::Dark)
+            }
+
+            pub const fn theme(self) -> &'static Theme {
+                match self {
+                    Self::Dark => &palettes::GRAPHITE,
+                    Self::Light => &palettes::CLOUD,
+                    $(Self::$name => &palettes::$palette,)+
+                }
+            }
+        }
+
+        /// Gallery order also indexes the keyboard focus handles.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum Preference {
+            System, Light, Dark, $($name,)+
+        }
+
+        impl Preference {
+            pub const ALL: [Self; FINISH_COUNT + 3] = [
+                Self::System, Self::Light, Self::Dark, $(Self::$name,)+
+            ];
+
+            pub const fn fixed_palette(self) -> Option<PaletteId> {
+                match self {
+                    Self::System => None,
+                    Self::Light => Some(PaletteId::Light),
+                    Self::Dark => Some(PaletteId::Dark),
+                    $(Self::$name => Some(PaletteId::$name),)+
+                }
+            }
+
+            pub const fn i18n_key(self) -> &'static str {
+                match self {
+                    Self::System => "settings-theme-label-system",
+                    Self::Light => "settings-theme-label-light",
+                    Self::Dark => "settings-theme-label-dark",
+                    $(Self::$name => $label,)+
+                }
+            }
+        }
+    };
 }
 
-/// Theme preference persisted in `settings.theme`.
-///
-/// `System`, `Light` (`Cloud`), and `Dark` (`Graphite`) keep their historical
-/// serialized strings (`"system"`, `"light"`, `"dark"`) so existing settings
-/// migrate seamlessly. Unknown strings fall back visually to `System`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Preference {
-    System = 0,
-    Light = 1,
-    Dark = 2,
-    Dracula = 3,
-    Carbon = 4,
-    Titanium = 5,
-    Copper = 6,
-    Patina = 7,
-    Steel = 8,
-    Olive = 9,
-    Brass = 10,
-    Gilded = 11,
-    Christmas = 12,
+finishes! {
+    Dracula => DRACULA, "settings-theme-label-dracula";
+    Carbon => CARBON, "settings-theme-label-carbon";
+    Titanium => TITANIUM, "settings-theme-label-titanium";
+    Copper => COPPER, "settings-theme-label-copper";
+    Patina => PATINA, "settings-theme-label-patina";
+    Steel => STEEL, "settings-theme-label-steel";
+    Olive => OLIVE, "settings-theme-label-olive";
+    Brass => BRASS, "settings-theme-label-brass";
+    Gilded => GILDED, "settings-theme-label-gilded";
+    Christmas => CHRISTMAS, "settings-theme-label-christmas";
+    MidnightTokyo => MIDNIGHT_TOKYO, "settings-theme-label-midnight-tokyo";
+    Sakura => SAKURA, "settings-theme-label-sakura";
 }
 
 impl Preference {
-    /// Gallery order also indexes the focus handles and the in-memory preference.
-    pub const ALL: [Self; 13] = [
-        Self::System,
-        Self::Light,
-        Self::Dark,
-        Self::Dracula,
-        Self::Carbon,
-        Self::Titanium,
-        Self::Copper,
-        Self::Patina,
-        Self::Steel,
-        Self::Olive,
-        Self::Brass,
-        Self::Gilded,
-        Self::Christmas,
-    ];
-
+    /// Preserve Cloud and Graphite aliases. Unknown values follow the OS.
     pub fn parse(value: &str) -> Self {
         match value {
-            "light" | "cloud" => Self::Light,
-            "dark" | "graphite" => Self::Dark,
-            "dracula" => Self::Dracula,
-            "carbon" => Self::Carbon,
-            "titanium" => Self::Titanium,
-            "copper" => Self::Copper,
-            "patina" => Self::Patina,
-            "steel" => Self::Steel,
-            "olive" => Self::Olive,
-            "brass" => Self::Brass,
-            "gilded" => Self::Gilded,
-            "christmas" => Self::Christmas,
-            _ => Self::System,
+            "cloud" => Self::Light,
+            "graphite" => Self::Dark,
+            _ => Self::ALL
+                .into_iter()
+                .find(|preference| preference.as_str() == value)
+                .unwrap_or(Self::System),
         }
     }
 
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Light => "light",
-            Self::Dark => "dark",
-            Self::Dracula => "dracula",
-            Self::Carbon => "carbon",
-            Self::Titanium => "titanium",
-            Self::Copper => "copper",
-            Self::Patina => "patina",
-            Self::Steel => "steel",
-            Self::Olive => "olive",
-            Self::Brass => "brass",
-            Self::Gilded => "gilded",
-            Self::Christmas => "christmas",
-        }
-    }
-
-    pub const fn i18n_key(self) -> &'static str {
-        match self {
-            Self::System => "settings-theme-label-system",
-            Self::Light => "settings-theme-label-light",
-            Self::Dark => "settings-theme-label-dark",
-            Self::Dracula => "settings-theme-label-dracula",
-            Self::Carbon => "settings-theme-label-carbon",
-            Self::Titanium => "settings-theme-label-titanium",
-            Self::Copper => "settings-theme-label-copper",
-            Self::Patina => "settings-theme-label-patina",
-            Self::Steel => "settings-theme-label-steel",
-            Self::Olive => "settings-theme-label-olive",
-            Self::Brass => "settings-theme-label-brass",
-            Self::Gilded => "settings-theme-label-gilded",
-            Self::Christmas => "settings-theme-label-christmas",
-        }
-    }
-
-    /// Fixed palette for explicit themes; `None` for `System` (which follows OS
-    /// appearance between `Cloud` and `Graphite`).
-    pub const fn fixed_palette(self) -> Option<PaletteId> {
-        match self {
-            Self::System => None,
-            Self::Light => Some(PaletteId::Light),
-            Self::Dark => Some(PaletteId::Dark),
-            Self::Dracula => Some(PaletteId::Dracula),
-            Self::Carbon => Some(PaletteId::Carbon),
-            Self::Titanium => Some(PaletteId::Titanium),
-            Self::Copper => Some(PaletteId::Copper),
-            Self::Patina => Some(PaletteId::Patina),
-            Self::Steel => Some(PaletteId::Steel),
-            Self::Olive => Some(PaletteId::Olive),
-            Self::Brass => Some(PaletteId::Brass),
-            Self::Gilded => Some(PaletteId::Gilded),
-            Self::Christmas => Some(PaletteId::Christmas),
+        match self.fixed_palette() {
+            Some(id) => id.theme().id,
+            None => "system",
         }
     }
 
     fn from_u8(value: u8) -> Self {
-        match value {
-            1 => Self::Light,
-            2 => Self::Dark,
-            3 => Self::Dracula,
-            4 => Self::Carbon,
-            5 => Self::Titanium,
-            6 => Self::Copper,
-            7 => Self::Patina,
-            8 => Self::Steel,
-            9 => Self::Olive,
-            10 => Self::Brass,
-            11 => Self::Gilded,
-            12 => Self::Christmas,
-            _ => Self::System,
-        }
+        Self::ALL
+            .get(usize::from(value))
+            .copied()
+            .unwrap_or(Self::System)
     }
 }
 
@@ -698,13 +613,18 @@ mod system_appearance_tests {
     }
 
     #[test]
-    fn christmas_is_an_explicit_dark_theme_with_a_scene() {
-        let pref = Preference::parse("christmas");
-        assert_eq!(pref, Preference::Christmas);
-        let id = resolved_palette(pref, Light, Some(true));
-        assert_eq!(id, PaletteId::Christmas);
-        assert_eq!(id.theme().appearance, Appearance::Dark);
-        assert!(id.theme().scene.is_some());
+    fn scenes_keep_their_own_light_or_dark_appearance_when_the_system_changes() {
+        for (key, id, appearance) in [
+            ("christmas", PaletteId::Christmas, Appearance::Dark),
+            ("midnight-tokyo", PaletteId::MidnightTokyo, Appearance::Dark),
+            ("sakura", PaletteId::Sakura, Appearance::Light),
+        ] {
+            let pref = Preference::parse(key);
+            assert_eq!(resolved_palette(pref, Light, Some(true)), id);
+            assert_eq!(resolved_palette(pref, Dark, Some(false)), id);
+            assert_eq!(id.theme().appearance, appearance);
+            assert!(id.theme().scene.is_some());
+        }
         assert!(
             resolved_palette(Preference::System, Dark, None)
                 .theme()
@@ -766,23 +686,6 @@ mod contrast_tests {
     pub(super) fn contrast(a: u32, b: u32) -> f64 {
         let (a, b) = (luminance(a), luminance(b));
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    /// Scenes may replace flat fills with gradients. Check each stop with
-    /// the same inks and drag highlight used in the transcript.
-    pub(super) fn assert_chat_surfaces(theme: &Theme, message: [u32; 2], header: [u32; 2]) {
-        let p = theme.colors;
-        for fill in message {
-            let selected =
-                u32::from(gpui::rgb(fill).blend(theme.transcript_selection().to_rgb())) >> 8;
-            assert!(contrast(p.text_primary, fill) >= 4.5);
-            assert!(contrast(p.text_primary, selected) >= 4.5);
-        }
-        for fill in header {
-            for ink in [p.text_muted, p.text_secondary, p.status_success] {
-                assert!(contrast(ink, fill) >= 4.5);
-            }
-        }
     }
 
     /// Bright decorative accents also tint text selections. Measure the
