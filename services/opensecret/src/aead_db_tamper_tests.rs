@@ -41,6 +41,7 @@ use uuid::Uuid;
 mod hosted_auth;
 mod hosted_platform;
 mod remote_access;
+mod signup_checks;
 mod turnstile_register;
 
 fn test_credential(label: &str) -> &'static str {
@@ -187,6 +188,7 @@ async fn db_password_registration_creates_initial_seed_wrap_and_login_works() {
             password: password.to_string(),
             client_id: project.client_id,
             turnstile_token: None,
+            turnstile_client_status: None,
         })
         .await
         .expect("registration should create user and initial seed wrap");

@@ -7,6 +7,9 @@ use crate::models::oauth::NewUserOAuthConnection;
 use crate::models::oauth::{OAuthProvider, UserOAuthConnection};
 use crate::oauth::{BasicClient, OAuthCodeBinding, OAuthState};
 use crate::transport_v2::account::{AccountAuth, AccountDiagnostic};
+use crate::turnstile::{
+    normalize_client_status, save_signup_check_best_effort, TurnstileCheckContext,
+};
 use crate::web::encryption_middleware::{
     decrypt_request, encrypt_response, Decrypted, TransportSession,
 };
@@ -154,6 +157,8 @@ pub struct OAuthCallbackRequest {
     pub state: String,
     #[serde(default)]
     pub turnstile_token: Option<String>,
+    #[serde(default)]
+    pub turnstile_client_status: Option<String>,
 }
 
 impl std::fmt::Debug for OAuthCallbackRequest {
@@ -162,6 +167,10 @@ impl std::fmt::Debug for OAuthCallbackRequest {
             .field("code", &"[redacted]")
             .field("state", &"[redacted]")
             .field("turnstile_token", &"[redacted]")
+            .field(
+                "turnstile_client_status",
+                &normalize_client_status(self.turnstile_client_status.as_deref()),
+            )
             .finish()
     }
 }
@@ -171,19 +180,25 @@ impl std::fmt::Debug for OAuthCallbackRequest {
 #[derive(Clone, Copy)]
 enum OAuthSignupCheck<'a> {
     /// A web callback: verify the Turnstile token the page sent, if any.
-    Turnstile(Option<&'a str>),
+    Turnstile {
+        token: Option<&'a str>,
+        context: TurnstileCheckContext,
+    },
     /// Native Apple sign-in has no page to run the widget in (D-005).
-    AppleNativeExempt { real_user_status: Option<i32> },
+    AppleNativeExempt {
+        real_user_status: Option<i32>,
+        client_app: Option<ClientApp>,
+    },
 }
 
 impl OAuthSignupCheck<'_> {
     fn route(self, provider_name: &str) -> Result<&'static str, ApiError> {
         match (self, provider_name) {
             (Self::AppleNativeExempt { .. }, _) => Ok("apple_native"),
-            (Self::Turnstile(_), "github") => Ok("oauth_github"),
-            (Self::Turnstile(_), "google") => Ok("oauth_google"),
-            (Self::Turnstile(_), "apple") => Ok("oauth_apple"),
-            (Self::Turnstile(_), _) => {
+            (Self::Turnstile { .. }, "github") => Ok("oauth_github"),
+            (Self::Turnstile { .. }, "google") => Ok("oauth_google"),
+            (Self::Turnstile { .. }, "apple") => Ok("oauth_apple"),
+            (Self::Turnstile { .. }, _) => {
                 error!("Unsupported OAuth provider for signup verification");
                 Err(ApiError::InternalServerError)
             }
@@ -930,6 +945,14 @@ pub async fn oauth_callback(
 
     debug!("Successfully obtained {provider_name} token");
     let access_token = token.access_token().secret().to_string();
+    let client_app = ClientApp::from_headers(&headers);
+    let signup_check = OAuthSignupCheck::Turnstile {
+        token: callback_request.turnstile_token.as_deref(),
+        context: TurnstileCheckContext::new(
+            callback_request.turnstile_client_status.as_deref(),
+            client_app,
+        ),
+    };
 
     // Fetch user information and find or create the user
     let authenticated_user = match provider_name {
@@ -959,7 +982,7 @@ pub async fn oauth_callback(
                 access_token,
                 github_user.name.clone().or(Some(github_user.login.clone())),
                 project.id,
-                OAuthSignupCheck::Turnstile(callback_request.turnstile_token.as_deref()),
+                signup_check,
             )
             .await?
         }
@@ -989,7 +1012,7 @@ pub async fn oauth_callback(
                 access_token,
                 google_user.name.clone(),
                 project.id,
-                OAuthSignupCheck::Turnstile(callback_request.turnstile_token.as_deref()),
+                signup_check,
             )
             .await?
         }
@@ -1074,7 +1097,7 @@ pub async fn oauth_callback(
                 token_to_store,
                 apple_user.name.clone(),
                 project.id,
-                OAuthSignupCheck::Turnstile(callback_request.turnstile_token.as_deref()),
+                signup_check,
             )
             .await?
         }
@@ -1084,7 +1107,7 @@ pub async fn oauth_callback(
         }
     };
 
-    let client_app = ClientApp::from_headers(&headers).map(|app| app.as_str().to_owned());
+    let client_app = client_app.map(|app| app.as_str().to_owned());
     let auth_response =
         oauth_callback_response(&app_state, &authenticated_user, client_app, account)?;
     encrypt_response(&app_state, &session_id, &auth_response).await
@@ -1406,17 +1429,25 @@ async fn find_or_create_user_from_oauth(
 
     // Only a request that is about to create an account reaches Cloudflare.
     let route = signup_check.route(provider_name)?;
-    match signup_check {
-        OAuthSignupCheck::Turnstile(token) => {
+    let signup_outcome = match signup_check {
+        OAuthSignupCheck::Turnstile { token, context } => {
             app_state
                 .turnstile
-                .verify_and_enforce(route, token, crate::turnstile::ACTION_OAUTH_CALLBACK)
-                .await?;
+                .verify_and_enforce(
+                    route,
+                    token,
+                    crate::turnstile::ACTION_OAUTH_CALLBACK,
+                    context,
+                )
+                .await?
         }
-        OAuthSignupCheck::AppleNativeExempt { real_user_status } => {
-            app_state.turnstile.record_exempt(route, real_user_status);
-        }
-    }
+        OAuthSignupCheck::AppleNativeExempt {
+            real_user_status,
+            client_app,
+        } => app_state
+            .turnstile
+            .record_exempt(route, client_app, real_user_status),
+    };
 
     // Generate private key for new user
     let user_seed_words = generate_twelve_word_seed(app_state.aws_credential_manager.clone())
@@ -1460,6 +1491,8 @@ async fn find_or_create_user_from_oauth(
             return Err(ApiError::InternalServerError);
         }
     };
+
+    save_signup_check_best_effort(app_state.db.as_ref(), user.uuid, signup_outcome);
 
     // Handle new user registration
     handle_new_user_registration(app_state, &user, false).await?;
@@ -1542,7 +1575,8 @@ pub async fn handle_apple_native_signin(
     Decrypted(request): Decrypted<AppleNativeSignInRequest>,
     Extension(session_id): Extension<TransportSession>,
 ) -> Result<Response, ApiError> {
-    let client_app = ClientApp::from_headers(&headers).map(|app| app.as_str().to_owned());
+    let client_app = ClientApp::from_headers(&headers);
+    let session_client_app = client_app.map(|app| app.as_str().to_owned());
     debug!("Handling Apple native sign-in");
 
     // Get project
@@ -1634,7 +1668,7 @@ pub async fn handle_apple_native_signin(
         let authenticated_user =
             authenticated_oauth_user(&app_state, user, "apple", &verified_user_id)?;
         let auth_response =
-            oauth_callback_response(&app_state, &authenticated_user, client_app, account)?;
+            oauth_callback_response(&app_state, &authenticated_user, session_client_app, account)?;
 
         debug!("Apple sign-in successful for existing user");
         return encrypt_response(&app_state, &session_id, &auth_response).await;
@@ -1691,12 +1725,13 @@ pub async fn handle_apple_native_signin(
         project.id,
         OAuthSignupCheck::AppleNativeExempt {
             real_user_status: claims.real_user_status,
+            client_app,
         },
     )
     .await?;
 
     let auth_response =
-        oauth_callback_response(&app_state, &authenticated_user, client_app, account)?;
+        oauth_callback_response(&app_state, &authenticated_user, session_client_app, account)?;
 
     debug!("Apple native sign-in successful for new user");
     encrypt_response(&app_state, &session_id, &auth_response).await
@@ -2024,7 +2059,7 @@ mod tests {
             "attacker-access-token".to_string(),
             Some("Attacker Name".to_string()),
             project.id,
-            OAuthSignupCheck::Turnstile(None),
+            turnstile_oauth_check(None),
         )
         .await;
 
@@ -2084,7 +2119,7 @@ mod tests {
             "".to_string(),
             None,
             project.id,
-            OAuthSignupCheck::Turnstile(None),
+            turnstile_oauth_check(None),
         )
         .await
         .expect("existing provider subject should sign in without an email claim");
@@ -2098,7 +2133,7 @@ mod tests {
             "".to_string(),
             None,
             project.id,
-            OAuthSignupCheck::Turnstile(None),
+            turnstile_oauth_check(None),
         )
         .await;
         assert!(matches!(unlinked, Err(ApiError::NoEmailFound)));
@@ -2143,12 +2178,20 @@ mod tests {
             "oauth-registration-access-token".to_string(),
             Some("OAuth Registration Test".to_string()),
             project.id,
-            OAuthSignupCheck::Turnstile(None),
+            turnstile_oauth_check(None),
         )
         .await
         .expect("new OAuth registration should create user and auth context");
 
         assert_eq!(authenticated_user.user.get_email(), Some(email.as_str()));
+        assert_eq!(
+            app_state
+                .db
+                .get_signup_check_by_user_id(authenticated_user.user.uuid)
+                .expect("signup_checks lookup should succeed"),
+            None,
+            "off mode must not write a signup_checks row"
+        );
 
         let google_provider = app_state
             .db
@@ -2198,24 +2241,59 @@ mod tests {
         let _ = app_state.db.delete_user(&authenticated_user.user);
     }
 
+    fn turnstile_oauth_check(token: Option<&str>) -> OAuthSignupCheck<'_> {
+        OAuthSignupCheck::Turnstile {
+            token,
+            context: TurnstileCheckContext::default(),
+        }
+    }
+
+    fn signup_checks_row_count(app_state: &AppState) -> i64 {
+        let conn = &mut app_state
+            .db
+            .get_pool()
+            .get()
+            .expect("test database connection should be available");
+        crate::models::schema::signup_checks::table
+            .count()
+            .get_result::<i64>(conn)
+            .expect("signup_checks count should succeed")
+    }
+
     #[test]
-    fn oauth_callback_request_accepts_an_optional_turnstile_token_and_redacts_debug() {
-        let without_token: OAuthCallbackRequest =
+    fn oauth_callback_request_accepts_optional_turnstile_fields_and_redacts_debug() {
+        let without_turnstile: OAuthCallbackRequest =
             serde_json::from_value(serde_json::json!({ "code": "c", "state": "s" })).unwrap();
-        assert!(without_token.turnstile_token.is_none());
+        assert!(without_turnstile.turnstile_token.is_none());
+        assert!(without_turnstile.turnstile_client_status.is_none());
 
         let token = "turnstile-one-time-token-24680";
-        let with_token: OAuthCallbackRequest = serde_json::from_value(serde_json::json!({
+        let with_turnstile: OAuthCallbackRequest = serde_json::from_value(serde_json::json!({
             "code": "provider-code-13579",
             "state": "s",
             "turnstile_token": token,
+            "turnstile_client_status": "ok",
         }))
         .unwrap();
-        assert_eq!(with_token.turnstile_token.as_deref(), Some(token));
+        assert_eq!(with_turnstile.turnstile_token.as_deref(), Some(token));
+        assert_eq!(
+            with_turnstile.turnstile_client_status.as_deref(),
+            Some("ok")
+        );
 
-        let debug = format!("{with_token:?}");
+        let with_unknown_status: OAuthCallbackRequest = serde_json::from_value(serde_json::json!({
+            "code": "provider-code-13579",
+            "state": "s",
+            "turnstile_token": token,
+            "turnstile_client_status": "raw-unrecognized-status",
+        }))
+        .unwrap();
+
+        let debug = format!("{with_unknown_status:?}");
         assert!(!debug.contains(token), "{debug}");
         assert!(!debug.contains("provider-code-13579"), "{debug}");
+        assert!(!debug.contains("raw-unrecognized-status"), "{debug}");
+        assert!(debug.contains("other"), "{debug}");
     }
 
     fn passing_oauth_answer() -> serde_json::Value {
@@ -2297,12 +2375,18 @@ mod tests {
                 .await;
         let project = first_active_project(&app_state);
 
+        let count_before_refusal = signup_checks_row_count(&app_state);
         let refused = NewGoogleSubject::new("block-missing");
         let result = refused
-            .sign_in(&app_state, project.id, OAuthSignupCheck::Turnstile(None))
+            .sign_in(&app_state, project.id, turnstile_oauth_check(None))
             .await;
         assert!(matches!(result, Err(ApiError::SignupVerificationFailed)));
         refused.assert_no_account(&app_state, project.id);
+        assert_eq!(
+            signup_checks_row_count(&app_state),
+            count_before_refusal,
+            "refused OAuth signup must not write a signup_checks row"
+        );
         assert!(stub.received_tokens().is_empty());
 
         let (logs, log_guard) = capture_info_logs();
@@ -2311,7 +2395,10 @@ mod tests {
             .sign_in(
                 &app_state,
                 project.id,
-                OAuthSignupCheck::Turnstile(Some("passing-oauth-token")),
+                OAuthSignupCheck::Turnstile {
+                    token: Some("passing-oauth-token"),
+                    context: TurnstileCheckContext::new(Some("ok"), Some(ClientApp::Chat)),
+                },
             )
             .await
             .expect("a passing token should create the account")
@@ -2319,17 +2406,32 @@ mod tests {
         drop(log_guard);
         assert_eq!(user.get_email(), Some(admitted.email.as_str()));
         assert_eq!(stub.received_tokens(), ["passing-oauth-token"]);
+        let saved = app_state
+            .db
+            .get_signup_check_by_user_id(user.uuid)
+            .expect("signup_checks lookup should succeed")
+            .expect("passing OAuth signup should save a signup_checks row");
+        assert_eq!(saved.outcome, "passed");
 
         let logged = logs.text();
         let line = logged
             .lines()
             .find(|line| line.contains("Turnstile signup verification check completed"))
             .unwrap_or_else(|| panic!("no check line in {logged}"));
-        for expected in ["route=\"oauth_google\"", "mode=block", "outcome=passed"] {
+        for expected in [
+            "route=\"oauth_google\"",
+            "mode=block",
+            "outcome=passed",
+            "hostname=\"localhost\"",
+            "error_codes=",
+            "client_status=\"ok\"",
+            "client_app=\"chat\"",
+        ] {
             assert!(line.contains(expected), "missing {expected}: {line}");
         }
         assert!(!logged.contains("passing-oauth-token"), "{logged}");
         assert!(!logged.contains(&admitted.email), "{logged}");
+        assert!(!logged.contains(&user.uuid.to_string()), "{logged}");
 
         let _ = app_state.db.delete_user(&user);
     }
@@ -2358,7 +2460,7 @@ mod tests {
             .sign_in(
                 &app_state,
                 project.id,
-                OAuthSignupCheck::Turnstile(Some("register-page-token")),
+                turnstile_oauth_check(Some("register-page-token")),
             )
             .await;
         assert!(matches!(result, Err(ApiError::SignupVerificationFailed)));
@@ -2375,7 +2477,7 @@ mod tests {
             .sign_in(
                 &app_state,
                 project.id,
-                OAuthSignupCheck::Turnstile(Some("any-token")),
+                turnstile_oauth_check(Some("any-token")),
             )
             .await;
         assert!(matches!(
@@ -2398,11 +2500,17 @@ mod tests {
 
         let subject = NewGoogleSubject::new("watch-missing");
         let user = subject
-            .sign_in(&app_state, project.id, OAuthSignupCheck::Turnstile(None))
+            .sign_in(&app_state, project.id, turnstile_oauth_check(None))
             .await
             .expect("watch must create the account without a token")
             .user;
         assert!(stub.received_tokens().is_empty());
+        let saved = app_state
+            .db
+            .get_signup_check_by_user_id(user.uuid)
+            .expect("signup_checks lookup should succeed")
+            .expect("watch OAuth signup should save a signup_checks row");
+        assert_eq!(saved.outcome, "missing");
 
         let _ = app_state.db.delete_user(&user);
     }
@@ -2429,11 +2537,19 @@ mod tests {
         .await;
         for token in [None, Some("dropped-token")] {
             let signed_in = linked
-                .sign_in(&app_state, project.id, OAuthSignupCheck::Turnstile(token))
+                .sign_in(&app_state, project.id, turnstile_oauth_check(token))
                 .await
                 .expect("an existing connection should sign in in block");
             assert_eq!(signed_in.user.uuid, linked_user.uuid);
         }
+        assert_eq!(
+            app_state
+                .db
+                .get_signup_check_by_user_id(linked_user.uuid)
+                .expect("signup_checks lookup should succeed"),
+            None,
+            "signing in to an existing OAuth account must not add a signup_checks row"
+        );
 
         let unlinked = NewGoogleSubject {
             email: linked.email.clone(),
@@ -2441,7 +2557,7 @@ mod tests {
         };
         for token in [None, Some("dropped-token")] {
             let result = unlinked
-                .sign_in(&app_state, project.id, OAuthSignupCheck::Turnstile(token))
+                .sign_in(&app_state, project.id, turnstile_oauth_check(token))
                 .await;
             assert!(matches!(result, Err(ApiError::UserExistsNotLinked)));
         }
@@ -2464,10 +2580,12 @@ mod tests {
                 .await;
         let project = first_active_project(&app_state);
         let marker = Uuid::new_v4();
+        let email = format!("turnstile-apple-native-{marker}@example.com");
 
+        let (logs, log_guard) = capture_info_logs();
         let authenticated_user = find_or_create_user_from_oauth(
             &app_state,
-            Some(format!("turnstile-apple-native-{marker}@example.com")),
+            Some(email.clone()),
             format!("turnstile-apple-native-{marker}"),
             "apple",
             "".to_string(),
@@ -2475,11 +2593,40 @@ mod tests {
             project.id,
             OAuthSignupCheck::AppleNativeExempt {
                 real_user_status: Some(2),
+                client_app: Some(ClientApp::Chat),
             },
         )
         .await
         .expect("native Apple sign-in should create the account in block");
+        drop(log_guard);
         assert!(stub.received_tokens().is_empty());
+
+        let saved = app_state
+            .db
+            .get_signup_check_by_user_id(authenticated_user.user.uuid)
+            .expect("signup_checks lookup should succeed")
+            .expect("native Apple signup should save an exempt row");
+        assert_eq!(saved.outcome, "exempt");
+
+        let logged = logs.text();
+        let line = logged
+            .lines()
+            .find(|line| line.contains("Turnstile signup verification check completed"))
+            .unwrap_or_else(|| panic!("no check line in {logged}"));
+        for expected in [
+            "route=\"apple_native\"",
+            "mode=block",
+            "outcome=exempt",
+            "client_app=\"chat\"",
+            "apple_real_user_status=2",
+        ] {
+            assert!(line.contains(expected), "missing {expected}: {line}");
+        }
+        assert!(!logged.contains(&email), "{logged}");
+        assert!(
+            !logged.contains(&authenticated_user.user.uuid.to_string()),
+            "{logged}"
+        );
 
         let _ = app_state.db.delete_user(&authenticated_user.user);
     }
@@ -2499,11 +2646,7 @@ mod tests {
         // waits on Cloudflare: the first one signs in to that account.
         let subject = NewGoogleSubject::new("conflict-same-subject");
         let (result, winner) = tokio::join!(
-            subject.sign_in(
-                &app_state,
-                project.id,
-                OAuthSignupCheck::Turnstile(Some("tok"))
-            ),
+            subject.sign_in(&app_state, project.id, turnstile_oauth_check(Some("tok"))),
             async {
                 gate.wait_for_request().await;
                 let winner = create_oauth_wrapped_user(
@@ -2524,11 +2667,7 @@ mod tests {
         // A different account takes the email meanwhile: not linked.
         let subject = NewGoogleSubject::new("conflict-other-account");
         let (result, other) = tokio::join!(
-            subject.sign_in(
-                &app_state,
-                project.id,
-                OAuthSignupCheck::Turnstile(Some("tok"))
-            ),
+            subject.sign_in(&app_state, project.id, turnstile_oauth_check(Some("tok"))),
             async {
                 gate.wait_for_request().await;
                 let other = app_state
